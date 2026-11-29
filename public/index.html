@@ -1,0 +1,183 @@
+<!doctype html>
+<html lang="ru">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Waraku Hub</title>
+  <meta name="description" content="Waraku Hub: один лоадер скриптов для десятков игр Roblox. Бесплатный ключ на 24 часа.">
+  <meta name="theme-color" content="#131417">
+  <link rel="icon" href="/assets/favicon.svg" type="image/svg+xml">
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@500;600&family=Onest:wght@400;500;600&family=Unbounded:wght@500;600&display=swap">
+  <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Noto+Serif+JP:wght@900&text=%E5%92%8C%E6%A5%BD&display=block">
+  <link rel="stylesheet" href="/assets/css/main.css">
+  <script src="/assets/js/i18n.js" defer></script>
+  <script src="/assets/js/home.js" defer></script>
+</head>
+<body>
+  <header class="site-head">
+    <div class="wrap">
+      <a class="brand" href="/"><span class="brand-mark" aria-hidden="true">和楽</span>Waraku Hub</a>
+      <button class="menu-btn" aria-expanded="false" data-i18n-aria="nav.menu" aria-label="Menu">
+        <svg width="18" height="18" viewBox="0 0 18 18" aria-hidden="true"><path d="M2 5h14M2 13h14" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/></svg>
+      </button>
+      <nav class="nav" aria-label="Main">
+        <a href="#how" data-i18n="nav.how">Как получить ключ</a>
+        <a href="#games" data-i18n="nav.games">Игры</a>
+        <a href="#features" data-i18n="nav.features">Возможности</a>
+        <a href="#changelog" data-i18n="nav.changelog">Обновления</a>
+        <a href="#faq" data-i18n="nav.faq">Вопросы</a>
+      </nav>
+      <div class="head-actions">
+        <div class="lang" role="group" aria-label="Language">
+          <button data-lang="ru" aria-pressed="true">RU</button>
+          <button data-lang="en" aria-pressed="false">EN</button>
+        </div>
+        <a class="btn btn-primary btn-sm" href="#how" data-i18n="nav.getkey">Получить ключ</a>
+      </div>
+    </div>
+  </header>
+
+  <main>
+    <section class="hero">
+      <div class="wrap">
+        <div class="hero-copy">
+          <h1 data-i18n="hero.title">Скрипты для Roblox без лишнего шума</h1>
+          <p class="lead" data-i18n="hero.lead">Waraku Hub — один лоадер для десятков игр.</p>
+          <div class="loadstring">
+            <code id="loadstring">loadstring(game:HttpGet("/loader.lua"))()</code>
+            <button id="copy-loader" type="button" data-i18n="hero.copy">Копировать</button>
+          </div>
+          <div class="hero-ctas">
+            <a class="btn btn-primary" href="#how" data-i18n="hero.getkey">Получить ключ</a>
+            <a class="btn" id="discord-link" href="#" target="_blank" rel="noopener" data-i18n="hero.discord">Discord</a>
+          </div>
+          <p class="muted" id="live-stats" hidden></p>
+        </div>
+
+        <div class="hero-art" aria-hidden="true">
+          <div class="kanji">和楽</div>
+          <div class="ticket">
+            <div class="ticket-main">
+              <div class="ticket-top">
+                <span class="ticket-brand">Waraku Hub</span>
+                <span class="ticket-kind" data-i18n="ticket.kind">Бесплатный ключ</span>
+              </div>
+              <div class="ticket-key">WARAKU-7KQ2-MZ8D-HT4R-9XWE</div>
+              <dl class="ticket-meta">
+                <dt data-i18n="ticket.valid">Действует</dt><dt data-i18n="ticket.device">Устройство</dt>
+                <dd data-i18n="ticket.valid.v">24 часа</dd><dd data-i18n="ticket.device.v">одно</dd>
+              </dl>
+            </div>
+            <div class="ticket-stub">
+              <span data-i18n="ticket.stub">Привязан к HWID</span>
+              <span class="kanji-sm">和</span>
+            </div>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <section class="section" id="how">
+      <div class="wrap">
+        <div class="section-head">
+          <h2 data-i18n="how.title">Ключ за пару минут</h2>
+          <p class="lead" data-i18n="how.lead"></p>
+        </div>
+        <ol class="steps">
+          <li><h3 data-i18n="how.s1.t"></h3><p data-i18n="how.s1.d"></p></li>
+          <li><h3 data-i18n="how.s2.t"></h3><p data-i18n="how.s2.d"></p></li>
+          <li><h3 data-i18n="how.s3.t"></h3><p data-i18n="how.s3.d"></p></li>
+          <li><h3 data-i18n="how.s4.t"></h3><p data-i18n="how.s4.d"></p></li>
+        </ol>
+      </div>
+    </section>
+
+    <section class="section" id="games">
+      <div class="wrap">
+        <div class="section-head">
+          <h2 data-i18n="games.title">Поддерживаемые игры</h2>
+          <p class="lead" data-i18n="games.lead"></p>
+        </div>
+        <ul class="games" id="games-list"></ul>
+      </div>
+    </section>
+
+    <section class="section" id="features">
+      <div class="wrap">
+        <div class="section-head"><h2 data-i18n="feat.title">Что внутри</h2></div>
+        <div class="features">
+          <div><h3 data-i18n="feat.1.t"></h3><p data-i18n="feat.1.d"></p></div>
+          <div><h3 data-i18n="feat.2.t"></h3><p data-i18n="feat.2.d"></p></div>
+          <div><h3 data-i18n="feat.3.t"></h3><p data-i18n="feat.3.d"></p></div>
+          <div><h3 data-i18n="feat.4.t"></h3><p data-i18n="feat.4.d"></p></div>
+          <div><h3 data-i18n="feat.5.t"></h3><p data-i18n="feat.5.d"></p></div>
+          <div><h3 data-i18n="feat.6.t"></h3><p data-i18n="feat.6.d"></p></div>
+        </div>
+      </div>
+    </section>
+
+    <section class="section" id="executors">
+      <div class="wrap split">
+        <div class="section-head">
+          <h2 data-i18n="exec.title">Экзекуторы</h2>
+          <p class="lead" data-i18n="exec.lead"></p>
+        </div>
+        <table class="exec">
+          <thead><tr><th data-i18n="exec.name">Экзекутор</th><th data-i18n="exec.platform">Платформа</th><th data-i18n="exec.status">Статус</th></tr></thead>
+          <tbody>
+            <tr><td>Wave</td><td>Windows</td><td><span class="status" data-i18n="exec.full"></span></td></tr>
+            <tr><td>Swift</td><td>Windows</td><td><span class="status" data-i18n="exec.full"></span></td></tr>
+            <tr><td>Velocity</td><td>Windows</td><td><span class="status" data-i18n="exec.full"></span></td></tr>
+            <tr><td>Delta</td><td>Android, iOS</td><td><span class="status" data-i18n="exec.full"></span></td></tr>
+            <tr><td>Codex</td><td>Android</td><td><span class="status" data-i18n="exec.full"></span></td></tr>
+            <tr><td>Xeno</td><td>Windows</td><td><span class="status updating" data-i18n="exec.partial"></span></td></tr>
+          </tbody>
+        </table>
+      </div>
+    </section>
+
+    <section class="section" id="changelog">
+      <div class="wrap split">
+        <div class="section-head"><h2 data-i18n="log.title">Обновления</h2></div>
+        <ol class="log" id="changelog-list"></ol>
+      </div>
+    </section>
+
+    <section class="section" id="faq">
+      <div class="wrap split">
+        <div class="section-head"><h2 data-i18n="faq.title">Вопросы</h2></div>
+        <div class="faq">
+          <details><summary data-i18n="faq.1.q"></summary><p data-i18n="faq.1.a"></p></details>
+          <details><summary data-i18n="faq.2.q"></summary><p data-i18n="faq.2.a"></p></details>
+          <details><summary data-i18n="faq.3.q"></summary><p data-i18n="faq.3.a"></p></details>
+          <details><summary data-i18n="faq.4.q"></summary><p data-i18n="faq.4.a"></p></details>
+          <details><summary data-i18n="faq.5.q"></summary><p data-i18n="faq.5.a"></p></details>
+        </div>
+      </div>
+    </section>
+
+    <section class="cta-band">
+      <div class="wrap">
+        <div>
+          <h2 data-i18n="cta.title">Ключ ждёт вас</h2>
+          <p class="lead" style="margin-top:1rem" data-i18n="cta.lead"></p>
+        </div>
+        <button class="btn btn-primary" id="copy-loader-2" type="button" data-i18n="hero.copy">Копировать</button>
+      </div>
+    </section>
+  </main>
+
+  <footer class="site-foot">
+    <div class="wrap">
+      <span>© 2026 Waraku Hub. <span data-i18n="foot.rights"></span></span>
+      <nav aria-label="Footer">
+        <a href="#faq" data-i18n="nav.faq">Вопросы</a>
+        <a href="/api/v1/info" data-i18n="foot.status">API</a>
+        <a href="#" id="discord-link-2" target="_blank" rel="noopener">Discord</a>
+      </nav>
+    </div>
+  </footer>
+</body>
+</html>

@@ -1,0 +1,120 @@
+<!doctype html>
+<html lang="ru">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Admin | Waraku Hub</title>
+  <meta name="robots" content="noindex">
+  <meta name="theme-color" content="#131417">
+  <link rel="icon" href="/assets/favicon.svg" type="image/svg+xml">
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@500;600&family=Onest:wght@400;500;600&family=Unbounded:wght@500;600&display=swap">
+  <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Noto+Serif+JP:wght@900&text=%E5%92%8C%E6%A5%BD&display=block">
+  <link rel="stylesheet" href="/assets/css/main.css">
+  <link rel="stylesheet" href="/assets/css/admin.css">
+  <script src="/assets/js/admin.js" defer></script>
+</head>
+<body>
+  <header class="site-head scrolled">
+    <div class="wrap">
+      <a class="brand" href="/"><span class="brand-mark" aria-hidden="true">和楽</span>Waraku Hub</a>
+      <span class="muted">Админ-панель</span>
+      <button class="btn btn-sm" id="logout" type="button" hidden style="margin-left:auto">Выйти</button>
+    </div>
+  </header>
+
+  <main class="wrap adm">
+    <!-- login -->
+    <section id="login-view" class="login" hidden>
+      <h1>Вход</h1>
+      <form id="login-form" class="stack">
+        <label class="field"><span>Пароль администратора</span>
+          <input type="password" name="password" autocomplete="current-password" required>
+        </label>
+        <p class="form-error" id="login-error" role="alert" hidden></p>
+        <button class="btn btn-primary" type="submit">Войти</button>
+      </form>
+    </section>
+
+    <!-- dashboard -->
+    <div id="dash-view" hidden>
+      <section class="adm-sec">
+        <div class="tiles" id="tiles"></div>
+      </section>
+
+      <section class="adm-sec grid-2">
+        <div>
+          <h2>Выдано ключей за 24 часа</h2>
+          <div id="chart" class="chart" role="img"></div>
+        </div>
+        <div>
+          <h2>Воронка за 24 часа</h2>
+          <ol class="funnel" id="funnel"></ol>
+        </div>
+      </section>
+
+      <section class="adm-sec">
+        <div class="sec-row">
+          <h2>Ключи</h2>
+          <form id="filters" class="filters">
+            <input type="search" name="search" placeholder="Ключ, HWID или заметка" aria-label="Поиск">
+            <select name="type" aria-label="Тип">
+              <option value="">Все типы</option><option value="free">Free</option><option value="premium">Premium</option><option value="lifetime">Lifetime</option>
+            </select>
+            <select name="status" aria-label="Статус">
+              <option value="">Любой статус</option><option value="active">Активные</option><option value="expired">Истекшие</option><option value="revoked">Отозванные</option>
+            </select>
+          </form>
+        </div>
+        <div class="table-wrap">
+          <table class="tbl">
+            <thead><tr><th>Ключ</th><th>Тип</th><th>HWID</th><th>Истекает</th><th>Запусков</th><th><span class="visually-hidden">Действия</span></th></tr></thead>
+            <tbody id="keys-body"></tbody>
+          </table>
+        </div>
+        <div class="pager"><span class="muted" id="keys-count"></span>
+          <div><button class="btn btn-sm" id="prev" type="button">Назад</button> <button class="btn btn-sm" id="next" type="button">Дальше</button></div>
+        </div>
+      </section>
+
+      <section class="adm-sec grid-2">
+        <div>
+          <h2>Создать премиум-ключи</h2>
+          <form id="gen-form" class="stack">
+            <div class="row-2">
+              <label class="field"><span>Тип</span>
+                <select name="type"><option value="premium">Premium</option><option value="lifetime">Lifetime</option></select>
+              </label>
+              <label class="field"><span>Срок, дней</span><input type="number" name="days" min="1" max="3650" value="30"></label>
+            </div>
+            <div class="row-2">
+              <label class="field"><span>Количество</span><input type="number" name="count" min="1" max="500" value="1"></label>
+              <label class="field"><span>Заметка</span><input type="text" name="note" maxlength="200" placeholder="Discord ник, заказ…"></label>
+            </div>
+            <p class="hint">Срок начинает идти с первого запуска. Ключ привязывается к устройству, на котором его активировали.</p>
+            <button class="btn btn-primary" type="submit">Создать ключи</button>
+            <textarea id="gen-out" class="out" rows="4" readonly hidden aria-label="Созданные ключи"></textarea>
+          </form>
+        </div>
+        <div>
+          <h2>Чёрный список HWID</h2>
+          <form id="bl-form" class="stack">
+            <label class="field"><span>HWID</span><input type="text" name="hwid" required></label>
+            <label class="field"><span>Причина</span><input type="text" name="reason" maxlength="200"></label>
+            <button class="btn" type="submit">Заблокировать</button>
+          </form>
+          <ul class="bl" id="bl-list"></ul>
+        </div>
+      </section>
+
+      <section class="adm-sec">
+        <h2>Конфигурация</h2>
+        <dl class="cfg" id="cfg"></dl>
+        <p class="hint">Меняется через переменные окружения в <code class="code">.env</code>, затем перезапуск сервера.</p>
+      </section>
+    </div>
+  </main>
+  <div class="toast" role="status"></div>
+</body>
+</html>

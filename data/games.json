@@ -1,0 +1,10 @@
+[
+  { "name": "Blox Fruits", "status": "working", "features": ["Auto farm", "Auto raid", "Fruit sniper", "Sea events"] },
+  { "name": "Pet Simulator 99", "status": "working", "features": ["Auto hatch", "Auto farm", "Mailbox tools"] },
+  { "name": "Grow a Garden", "status": "working", "features": ["Auto plant", "Auto sell", "Seed shop watcher"] },
+  { "name": "Fisch", "status": "working", "features": ["Auto cast", "Perfect reel", "Teleports"] },
+  { "name": "Da Hood", "status": "updating", "features": ["Aim assist", "ESP", "Auto stomp"] },
+  { "name": "Doors", "status": "working", "features": ["Entity notifier", "ESP", "Auto loot"] },
+  { "name": "Murder Mystery 2", "status": "working", "features": ["Role ESP", "Coin farm", "Gun grab"] },
+  { "name": "Universal", "status": "working", "features": ["Fly", "Speed", "ESP", "Server hop"] }
+]

@@ -1,0 +1,16 @@
+{
+  "name": "waraku-hub",
+  "version": "1.0.0",
+  "description": "Waraku Hub — website and key system (Cloudflare Turnstile + Linkvertise, 24h HWID-bound keys)",
+  "main": "server/index.js",
+  "private": true,
+  "engines": { "node": ">=22.13" },
+  "scripts": {
+    "start": "node --disable-warning=ExperimentalWarning --env-file-if-exists=.env server/index.js",
+    "dev": "node --disable-warning=ExperimentalWarning --env-file-if-exists=.env --watch server/index.js",
+    "test": "node --disable-warning=ExperimentalWarning --test test/*.test.js"
+  },
+  "dependencies": {
+    "express": "^4.21.2"
+  }
+}

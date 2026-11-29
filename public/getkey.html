@@ -1,0 +1,50 @@
+<!doctype html>
+<html lang="ru">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Get Key · Waraku Hub</title>
+  <meta name="robots" content="noindex">
+  <meta name="theme-color" content="#131417">
+  <link rel="icon" href="/assets/favicon.svg" type="image/svg+xml">
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@500;600&family=Onest:wght@400;500;600&family=Unbounded:wght@500;600&display=swap">
+  <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Noto+Serif+JP:wght@900&text=%E5%92%8C%E6%A5%BD&display=block">
+  <link rel="stylesheet" href="/assets/css/main.css">
+  <link rel="stylesheet" href="/assets/css/getkey.css">
+  <script src="/assets/js/i18n.js" defer></script>
+  <script src="/assets/js/getkey.js" defer></script>
+</head>
+<body class="gk-body">
+  <header class="site-head">
+    <div class="wrap">
+      <a class="brand" href="/"><span class="brand-mark" aria-hidden="true">和楽</span>Waraku Hub</a>
+      <div class="head-actions" style="margin-left:auto">
+        <div class="lang" role="group" aria-label="Language">
+          <button data-lang="ru" aria-pressed="true">RU</button>
+          <button data-lang="en" aria-pressed="false">EN</button>
+        </div>
+      </div>
+    </div>
+  </header>
+
+  <main class="gk">
+    <div class="gk-bg" aria-hidden="true">和楽</div>
+    <div class="gk-col">
+      <div class="gk-head">
+        <h1 data-i18n="gk.title">Получение ключа</h1>
+        <p class="muted" id="gk-device" hidden></p>
+      </div>
+
+      <ol class="rail" id="rail" aria-label="Progress"></ol>
+
+      <div class="gk-error" id="gk-error" role="alert" hidden></div>
+
+      <section class="panel" id="panel" aria-live="polite">
+        <div class="panel-loading" aria-hidden="true"></div>
+      </section>
+    </div>
+  </main>
+</body>
+</html>
