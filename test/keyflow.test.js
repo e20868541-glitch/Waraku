@@ -3,7 +3,7 @@
 const test = require('node:test');
 const assert = require('node:assert/strict');
 const { loadConfig } = require('../server/config');
-const { openDb } = require('../server/db');
+const { sqliteAdapter, supabaseAdapter, SQLITE_STATEMENTS } = require('../server/db');
 const { createApp } = require('../server/index');
 
 const HWID = 'A1B2C3D4-E5F6-7890-ABCD-EF0123456789';
@@ -17,7 +17,7 @@ async function boot(envOverrides = {}, { turnstileOk = true, lvOk = true } = {})
     if (String(url).includes('anti_bypassing')) return { text: async () => (lvOk ? 'TRUE' : 'FALSE') };
     throw new Error('unexpected fetch ' + url);
   };
-  const app = createApp({ cfg, db: openDb(':memory:'), fetchImpl: fakeFetch, now: () => clock });
+  const app = createApp({ cfg, db: sqliteAdapter(':memory:'), fetchImpl: fakeFetch, now: () => clock });
   const server = await new Promise((r) => { const s = app.listen(0, () => r(s)); });
   const base = `http://127.0.0.1:${server.address().port}`;
   let cookie = '';
@@ -222,4 +222,24 @@ test('rejects malformed HWIDs', async () => {
   } finally {
     t.close();
   }
+});
+
+test('supabase adapter calls the waraku_q RPC with the server secret', async () => {
+  const calls = [];
+  const db = supabaseAdapter({
+    url: 'https://abc.supabase.co/',
+    apiKey: 'sb_publishable_x',
+    secret: 's3cret',
+    fetchImpl: async (url, opts) => { calls.push({ url, opts }); return { ok: true, json: async () => [{ n: 1 }] }; },
+  });
+  assert.deepEqual(await db.q('key_count_ip', ['ip', 5]), [{ n: 1 }]);
+  assert.equal(calls[0].url, 'https://abc.supabase.co/rest/v1/rpc/waraku_q');
+  assert.equal(calls[0].opts.headers.apikey, 'sb_publishable_x');
+  assert.deepEqual(JSON.parse(calls[0].opts.body), { p_secret: 's3cret', p_name: 'key_count_ip', p_args: ['ip', 5] });
+});
+
+test('every SQLite statement exists in the Supabase gateway', () => {
+  const fs = require('node:fs');
+  const sql = fs.readdirSync('supabase/migrations').map((f) => fs.readFileSync(`supabase/migrations/${f}`, 'utf8')).join('\n');
+  for (const name of Object.keys(SQLITE_STATEMENTS)) assert.ok(sql.includes(`when '${name}'`), `missing ${name} in gateway`);
 });

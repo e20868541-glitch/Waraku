@@ -6,8 +6,9 @@ const express = require('express');
 const { loadConfig } = require('./config');
 const { openDb } = require('./db');
 const { createKeyStore } = require('./lib/keys');
-const { hashIp } = require('./lib/security');
-const { keyflowRouter } = require('./routes/keyflow');
+const { hashIp, safeEqual } = require('./lib/security');
+const { wrap } = require('./lib/wrap');
+const { keyflowRouter, purgeFlows } = require('./routes/keyflow');
 const { apiRouter } = require('./routes/api');
 const { adminRouter } = require('./routes/admin');
 
@@ -15,7 +16,7 @@ const ROOT = path.join(__dirname, '..');
 const PUBLIC = path.join(ROOT, 'public');
 
 function createApp({ cfg = loadConfig(), db, fetchImpl = fetch, now = () => Date.now() } = {}) {
-  db = db || openDb(cfg.dbPath);
+  db = db || openDb(cfg);
   const keys = createKeyStore(db, cfg, now);
   const app = express();
 
@@ -23,8 +24,7 @@ function createApp({ cfg = loadConfig(), db, fetchImpl = fetch, now = () => Date
   app.set('trust proxy', cfg.trustProxy ? 1 : false);
 
   app.use((req, res, next) => {
-    // Cloudflare sends the real client IP in CF-Connecting-IP.
-    const ip = (cfg.trustProxy && req.headers['cf-connecting-ip']) || req.ip;
+    const ip = (cfg.behindCloudflare && req.headers['cf-connecting-ip']) || req.ip;
     req.ipHash = hashIp(cfg.sessionSecret, ip);
 
     const nonce = crypto.randomBytes(16).toString('base64');
@@ -51,6 +51,15 @@ function createApp({ cfg = loadConfig(), db, fetchImpl = fetch, now = () => Date
   app.use(apiRouter({ cfg, keys, rootDir: ROOT, now }));
   app.use('/api/admin', adminRouter({ cfg, keys, now }));
 
+  // Daily housekeeping (Vercel Cron calls this with Authorization: Bearer $CRON_SECRET).
+  app.get('/api/cron/cleanup', wrap(async (req, res) => {
+    const auth = req.headers.authorization || '';
+    if (!cfg.cronSecret || !safeEqual(auth, `Bearer ${cfg.cronSecret}`)) return res.status(401).json({ ok: false });
+    await keys.cleanup();
+    await purgeFlows(db, now());
+    res.json({ ok: true });
+  }));
+
   const page = (file) => (req, res) => res.sendFile(path.join(PUBLIC, file));
   app.get('/getkey', page('getkey.html'));
   app.get('/admin', page('admin.html'));
@@ -62,6 +71,7 @@ function createApp({ cfg = loadConfig(), db, fetchImpl = fetch, now = () => Date
   app.use((err, req, res, next) => {
     if (err.type === 'entity.parse.failed') return res.status(400).json({ ok: false, error: 'bad_json' });
     console.error(err);
+    if (req.path.startsWith('/getkey/callback')) return res.redirect(302, '/getkey?error=generic');
     res.status(500).json({ ok: false, error: 'internal' });
   });
 
@@ -73,10 +83,13 @@ function createApp({ cfg = loadConfig(), db, fetchImpl = fetch, now = () => Date
 if (require.main === module) {
   const cfg = loadConfig();
   const app = createApp({ cfg });
-  const cleanup = setInterval(() => app.locals.keys.cleanup(), 60 * 60 * 1000);
+  const cleanup = setInterval(() => {
+    app.locals.keys.cleanup().catch(console.error);
+    purgeFlows(app.locals.db).catch(console.error);
+  }, 60 * 60 * 1000);
   cleanup.unref();
   app.listen(cfg.port, () => {
-    console.log(`Waraku Hub → ${cfg.publicUrl} (port ${cfg.port})`);
+    console.log(`Waraku Hub → ${cfg.publicUrl} (port ${cfg.port}, db: ${app.locals.db.kind})`);
     if (cfg.turnstileTestMode) console.log('  ! Turnstile: Cloudflare test keys (always pass)');
     if (cfg.linkvertiseDevMode) console.log('  ! Linkvertise: not configured, using local simulated checkpoint');
     if (!cfg.adminPassword) console.log('  ! ADMIN_PASSWORD not set, admin panel disabled');

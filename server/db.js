@@ -1,63 +1,129 @@
 'use strict';
 
+/**
+ * Data layer. The app only ever runs the named statements below, through
+ * `db.q(name, args) → Promise<rows[]>`.
+ *
+ *  - sqliteAdapter: local development and tests (node:sqlite, no deps).
+ *  - supabaseAdapter: production. Calls the `waraku_q` Postgres function
+ *    (supabase/migrations), which runs the same whitelisted statements and
+ *    only with the server secret. No service-role key needed.
+ */
+
 const fs = require('node:fs');
 const path = require('node:path');
-const { DatabaseSync } = require('node:sqlite');
 
 const SCHEMA = `
 CREATE TABLE IF NOT EXISTS keys (
-  id            INTEGER PRIMARY KEY AUTOINCREMENT,
-  key           TEXT    NOT NULL UNIQUE,
-  type          TEXT    NOT NULL DEFAULT 'free',     -- free | premium | lifetime
-  hwid          TEXT,                                 -- NULL until first activation (premium)
-  note          TEXT,
-  created_at    INTEGER NOT NULL,
-  duration_ms   INTEGER,                              -- NULL = lifetime
-  activated_at  INTEGER,
-  expires_at    INTEGER,                              -- NULL = not activated yet / lifetime
-  revoked       INTEGER NOT NULL DEFAULT 0,
-  last_used_at  INTEGER,
-  uses          INTEGER NOT NULL DEFAULT 0,
-  ip_hash       TEXT
-);
-CREATE INDEX IF NOT EXISTS idx_keys_hwid    ON keys(hwid);
+  id INTEGER PRIMARY KEY AUTOINCREMENT, key TEXT NOT NULL UNIQUE, type TEXT NOT NULL DEFAULT 'free',
+  hwid TEXT, note TEXT, created_at INTEGER NOT NULL, duration_ms INTEGER, activated_at INTEGER,
+  expires_at INTEGER, revoked INTEGER NOT NULL DEFAULT 0, last_used_at INTEGER,
+  uses INTEGER NOT NULL DEFAULT 0, ip_hash TEXT);
+CREATE INDEX IF NOT EXISTS idx_keys_hwid ON keys(hwid);
 CREATE INDEX IF NOT EXISTS idx_keys_expires ON keys(expires_at);
-CREATE INDEX IF NOT EXISTS idx_keys_ip      ON keys(ip_hash, created_at);
-
+CREATE INDEX IF NOT EXISTS idx_keys_ip ON keys(ip_hash, created_at);
 CREATE TABLE IF NOT EXISTS flows (
-  id             TEXT    PRIMARY KEY,
-  hwid           TEXT    NOT NULL,
-  ip_hash        TEXT    NOT NULL,
-  stage          INTEGER NOT NULL DEFAULT 0,          -- 0 = captcha, 1..N = checkpoints, N+1 = done
-  cp_token       TEXT,
-  cp_started_at  INTEGER,
-  created_at     INTEGER NOT NULL,
-  key            TEXT
-);
+  id TEXT PRIMARY KEY, hwid TEXT NOT NULL, ip_hash TEXT NOT NULL, stage INTEGER NOT NULL DEFAULT 0,
+  cp_token TEXT, cp_started_at INTEGER, created_at INTEGER NOT NULL, key TEXT);
 CREATE INDEX IF NOT EXISTS idx_flows_created ON flows(created_at);
-
-CREATE TABLE IF NOT EXISTS blacklist (
-  hwid        TEXT PRIMARY KEY,
-  reason      TEXT,
-  created_at  INTEGER NOT NULL
-);
-
-CREATE TABLE IF NOT EXISTS events (
-  id          INTEGER PRIMARY KEY AUTOINCREMENT,
-  type        TEXT    NOT NULL,
-  created_at  INTEGER NOT NULL
-);
+CREATE TABLE IF NOT EXISTS blacklist (hwid TEXT PRIMARY KEY, reason TEXT, created_at INTEGER NOT NULL);
+CREATE TABLE IF NOT EXISTS events (id INTEGER PRIMARY KEY AUTOINCREMENT, type TEXT NOT NULL, created_at INTEGER NOT NULL);
 CREATE INDEX IF NOT EXISTS idx_events ON events(type, created_at);
 `;
 
-function openDb(dbPath) {
-  if (dbPath !== ':memory:') {
-    fs.mkdirSync(path.dirname(path.resolve(dbPath)), { recursive: true });
-  }
+const LIST_WHERE = `
+  (?1 IS NULL OR key LIKE ?1 OR hwid LIKE ?1 OR note LIKE ?1)
+  AND (?2 IS NULL OR type = ?2)
+  AND (?3 IS NULL
+       OR (?3 = 'active' AND revoked = 0 AND (expires_at IS NULL OR expires_at > ?4))
+       OR (?3 = 'expired' AND expires_at IS NOT NULL AND expires_at <= ?4)
+       OR (?3 = 'revoked' AND revoked = 1))`;
+
+// Must stay in sync with public.waraku_q in supabase/migrations.
+const SQLITE_STATEMENTS = {
+  key_insert: `INSERT INTO keys (key, type, hwid, note, created_at, duration_ms, activated_at, expires_at, ip_hash)
+               VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+  key_get: 'SELECT * FROM keys WHERE key = ?',
+  key_active_free: `SELECT * FROM keys WHERE hwid = ? AND type = 'free' AND revoked = 0 AND expires_at > ?
+                    ORDER BY expires_at DESC LIMIT 1`,
+  key_count_ip: `SELECT COUNT(*) AS n FROM keys WHERE ip_hash = ? AND type = 'free' AND created_at > ?`,
+  key_bind: 'UPDATE keys SET hwid = ?, activated_at = ?, expires_at = ? WHERE id = ?',
+  key_touch: 'UPDATE keys SET last_used_at = ?, uses = uses + 1 WHERE id = ?',
+  key_revoke: 'UPDATE keys SET revoked = ? WHERE key = ? RETURNING key',
+  key_reset_hwid: 'UPDATE keys SET hwid = NULL WHERE key = ? RETURNING key',
+  key_delete: 'DELETE FROM keys WHERE key = ? RETURNING key',
+  keys_list: `SELECT * FROM keys WHERE ${LIST_WHERE} ORDER BY created_at DESC LIMIT ?5 OFFSET ?6`,
+  keys_count: `SELECT COUNT(*) AS n FROM keys WHERE ${LIST_WHERE}`,
+  purge_keys: `DELETE FROM keys WHERE type = 'free' AND expires_at < ?`,
+  bl_get: 'SELECT * FROM blacklist WHERE hwid = ?',
+  bl_add: 'INSERT OR REPLACE INTO blacklist (hwid, reason, created_at) VALUES (?, ?, ?)',
+  bl_delete: 'DELETE FROM blacklist WHERE hwid = ? RETURNING hwid',
+  bl_list: 'SELECT * FROM blacklist ORDER BY created_at DESC',
+  event_add: 'INSERT INTO events (type, created_at) VALUES (?, ?)',
+  purge_events: 'DELETE FROM events WHERE created_at < ?',
+  stats: `SELECT
+    (SELECT COUNT(*) FROM keys WHERE revoked = 0 AND (expires_at > ?1 OR (expires_at IS NULL AND hwid IS NOT NULL))) AS active,
+    (SELECT COUNT(*) FROM keys) AS total,
+    (SELECT COUNT(*) FROM keys WHERE type != 'free') AS premium,
+    (SELECT COUNT(*) FROM blacklist) AS blacklisted,
+    (SELECT COUNT(*) FROM events WHERE type = 'key_issued' AND created_at > ?2) AS issued,
+    (SELECT COUNT(*) FROM events WHERE type = 'validate_ok' AND created_at > ?2) AS validations,
+    (SELECT COUNT(*) FROM events WHERE type = 'flow_start' AND created_at > ?2) AS started,
+    (SELECT COUNT(*) FROM events WHERE type = 'captcha_pass' AND created_at > ?2) AS captcha,
+    (SELECT COUNT(*) FROM events WHERE type = 'checkpoint_pass' AND created_at > ?2) AS checkpoint`,
+  hourly: `SELECT (?1 - created_at) / 3600000 AS h, COUNT(*) AS n FROM events
+           WHERE type = 'key_issued' AND created_at > ?2 GROUP BY h`,
+  flow_get: 'SELECT * FROM flows WHERE id = ?',
+  flow_insert: 'INSERT INTO flows (id, hwid, ip_hash, stage, created_at) VALUES (?, ?, ?, 0, ?)',
+  flow_advance: 'UPDATE flows SET stage = ?, cp_token = ?, cp_started_at = NULL WHERE id = ?',
+  flow_start_cp: 'UPDATE flows SET cp_started_at = ? WHERE id = ?',
+  flow_finish: 'UPDATE flows SET stage = ?, key = ?, cp_token = NULL WHERE id = ?',
+  flow_purge: 'DELETE FROM flows WHERE created_at < ?',
+};
+
+function sqliteAdapter(dbPath) {
+  const { DatabaseSync } = require('node:sqlite');
+  if (dbPath !== ':memory:') fs.mkdirSync(path.dirname(path.resolve(dbPath)), { recursive: true });
   const db = new DatabaseSync(dbPath);
-  db.exec('PRAGMA journal_mode = WAL; PRAGMA foreign_keys = ON;');
+  db.exec('PRAGMA journal_mode = WAL;');
   db.exec(SCHEMA);
-  return db;
+  const stmts = Object.fromEntries(Object.entries(SQLITE_STATEMENTS).map(([k, sql]) => [k, db.prepare(sql)]));
+  return {
+    kind: 'sqlite',
+    async q(name, args = []) {
+      const st = stmts[name];
+      if (!st) throw new Error(`unknown query ${name}`);
+      const a = args.map((x) => (typeof x === 'boolean' ? (x ? 1 : 0) : x === undefined ? null : x));
+      return st.all(...a);
+    },
+  };
 }
 
-module.exports = { openDb };
+function supabaseAdapter({ url, apiKey, secret, fetchImpl = fetch }) {
+  const endpoint = `${url.replace(/\/+$/, '')}/rest/v1/rpc/waraku_q`;
+  return {
+    kind: 'supabase',
+    async q(name, args = []) {
+      const res = await fetchImpl(endpoint, {
+        method: 'POST',
+        headers: { apikey: apiKey, authorization: `Bearer ${apiKey}`, 'content-type': 'application/json' },
+        body: JSON.stringify({ p_secret: secret, p_name: name, p_args: args.map((x) => (x === undefined ? null : x)) }),
+        signal: AbortSignal.timeout(10_000),
+      });
+      if (!res.ok) {
+        const text = await res.text().catch(() => '');
+        throw new Error(`db ${name} failed: ${res.status} ${text.slice(0, 200)}`);
+      }
+      return res.json();
+    },
+  };
+}
+
+function openDb(cfg) {
+  if (cfg.supabaseUrl) {
+    return supabaseAdapter({ url: cfg.supabaseUrl, apiKey: cfg.supabaseKey, secret: cfg.dbSecret });
+  }
+  return sqliteAdapter(cfg.dbPath);
+}
+
+module.exports = { openDb, sqliteAdapter, supabaseAdapter, SQLITE_STATEMENTS };

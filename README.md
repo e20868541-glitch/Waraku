@@ -18,7 +18,7 @@
 
 ## Запуск
 
-Нужен Node.js 22.13 или новее (используется встроенный `node:sqlite`).
+Нужен Node.js 22.13 или новее. Локально база — встроенный `node:sqlite`, в продакшене — Supabase.
 
 ```bash
 npm install
@@ -28,6 +28,15 @@ npm test
 ```
 
 Без настроек сайт работает в режиме разработки: Turnstile использует тестовые ключи Cloudflare, а Linkvertise заменён локальной страницей-заглушкой. С `NODE_ENV=production` сервер не запустится, пока не заданы `SESSION_SECRET`, `ADMIN_PASSWORD`, `TURNSTILE_SECRET_KEY` и Linkvertise.
+
+## Хостинг: Vercel + Supabase
+
+- **Vercel** запускает всё Express-приложение как одну функцию (`api/index.js`), статика из `public/` раздаётся через CDN. Настройки в `vercel.json`: регион `fra1`, ежедневная очистка через Vercel Cron.
+- **Supabase** хранит ключи. Таблицы лежат в закрытой схеме `waraku`, их не видно через публичный API. Сайт обращается к базе только через функцию `public.waraku_q`: она выполняет фиксированный список запросов и только с серверным секретом `WARAKU_DB_SECRET`. Ключ `service_role` не нужен.
+- Миграции: `supabase/migrations/`. После их применения запишите хеш секрета:
+  `insert into waraku.settings values ('secret_sha256', encode(sha256('<WARAKU_DB_SECRET>'::bytea), 'hex'));`
+
+Переменные окружения Vercel: `SUPABASE_URL`, `SUPABASE_PUBLISHABLE_KEY`, `WARAKU_DB_SECRET`, `SESSION_SECRET`, `ADMIN_PASSWORD`, `CRON_SECRET`, плюс ключи Turnstile и Linkvertise. Пока ключей Turnstile/Linkvertise нет, сайт работает с `ALLOW_TEST_MODE=1`: капча всегда проходит, а вместо Linkvertise открывается тестовая страница. Уберите этот флаг, как только добавите настоящие ключи.
 
 ## Настройка сервисов
 

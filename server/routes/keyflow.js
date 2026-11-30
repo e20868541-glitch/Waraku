@@ -4,6 +4,7 @@ const express = require('express');
 const { randomToken, sign, unsign, parseCookies, cookieHeader, isValidHwid, safeEqual } = require('../lib/security');
 const { verifyTurnstile, verifyLinkvertiseHash, linkvertiseUrl } = require('../lib/verify');
 const { rateLimit } = require('../lib/rateLimit');
+const { wrap } = require('../lib/wrap');
 
 const FLOW_COOKIE = 'wk_flow';
 const FLOW_TTL_MS = 30 * 60 * 1000;
@@ -25,22 +26,14 @@ function keyflowRouter({ db, cfg, keys, fetchImpl, now = () => Date.now() }) {
   api.use(express.json({ limit: '8kb' }));
   api.use(rateLimit({ windowMs: 60_000, max: 40, name: 'flow' }));
 
-  const q = {
-    get: db.prepare('SELECT * FROM flows WHERE id = ?'),
-    insert: db.prepare('INSERT INTO flows (id, hwid, ip_hash, stage, created_at) VALUES (?, ?, ?, 0, ?)'),
-    advance: db.prepare('UPDATE flows SET stage = ?, cp_token = ?, cp_started_at = NULL WHERE id = ?'),
-    startCp: db.prepare('UPDATE flows SET cp_started_at = ? WHERE id = ?'),
-    finish: db.prepare('UPDATE flows SET stage = ?, key = ?, cp_token = NULL WHERE id = ?'),
-    purge: db.prepare('DELETE FROM flows WHERE created_at < ?'),
-  };
-
   const total = cfg.checkpoints;
+  const getFlow = async (id) => (await db.q('flow_get', [id]))[0] || null;
 
-  function readFlow(req) {
+  async function readFlow(req) {
     const raw = parseCookies(req.headers.cookie)[FLOW_COOKIE];
     const id = unsign(cfg.sessionSecret, raw);
     if (!id) return null;
-    const flow = q.get.get(id);
+    const flow = await getFlow(id);
     if (!flow || flow.created_at < now() - FLOW_TTL_MS) return null;
     if (flow.ip_hash !== req.ipHash) return null; // a flow can't hop between networks
     return flow;
@@ -53,78 +46,71 @@ function keyflowRouter({ db, cfg, keys, fetchImpl, now = () => Date.now() }) {
     }));
   }
 
-  function stateOf(flow) {
+  async function stateOf(flow) {
     const base = { ok: true, total, hwid: maskHwid(flow.hwid), siteKey: cfg.turnstileSiteKey };
     if (flow.key) {
-      const k = keys.get(flow.key);
-      return { ...base, stage: 'done', key: k.key, expiresAt: k.expires_at, checkpoint: total };
+      const k = await keys.get(flow.key);
+      return { ...base, stage: 'done', key: k.key, expiresAt: Number(k.expires_at), checkpoint: total };
     }
     if (flow.stage === 0) return { ...base, stage: 'captcha', checkpoint: 0 };
     return { ...base, stage: 'checkpoint', checkpoint: flow.stage, minSeconds: cfg.linkvertiseMinSeconds };
   }
 
-  function issueOrQuota(flow) {
-    if (keys.ipQuotaLeft(flow.ip_hash) <= 0) return { error: 'quota' };
-    const k = keys.issueFreeKey(flow.hwid, flow.ip_hash);
-    q.finish.run(total + 1, k.key, flow.id);
-    return { key: k };
-  }
-
   // ── JSON API used by /getkey page ───────────────────────────────────
-  api.post('/start', (req, res) => {
+  api.post('/start', wrap(async (req, res) => {
     const hwid = String(req.body?.hwid || '').trim();
     if (!isValidHwid(hwid)) return res.status(400).json({ ok: false, error: 'bad_hwid' });
-    if (keys.isBlacklisted(hwid)) return res.status(403).json({ ok: false, error: 'blacklisted' });
+    if (await keys.isBlacklisted(hwid)) return res.status(403).json({ ok: false, error: 'blacklisted' });
 
-    const existing = keys.findActiveFreeKey(hwid);
+    const existing = await keys.findActiveFreeKey(hwid);
     if (existing) {
-      return res.json({ ok: true, stage: 'done', total, key: existing.key, expiresAt: existing.expires_at, hwid: maskHwid(hwid), reused: true });
+      return res.json({ ok: true, stage: 'done', total, key: existing.key, expiresAt: Number(existing.expires_at), hwid: maskHwid(hwid), reused: true });
     }
 
-    let flow = readFlow(req);
+    let flow = await readFlow(req);
     if (!flow || flow.hwid !== hwid || flow.key) {
-      if (keys.ipQuotaLeft(req.ipHash) <= 0) return res.status(429).json({ ok: false, error: 'quota' });
+      if ((await keys.ipQuotaLeft(req.ipHash)) <= 0) return res.status(429).json({ ok: false, error: 'quota' });
       const id = randomToken(24);
-      q.insert.run(id, hwid, req.ipHash, now());
+      await db.q('flow_insert', [id, hwid, req.ipHash, now()]);
       setFlowCookie(res, id);
-      keys.track('flow_start');
-      flow = q.get.get(id);
+      await keys.track('flow_start');
+      flow = await getFlow(id);
     }
-    res.json(stateOf(flow));
-  });
+    res.json(await stateOf(flow));
+  }));
 
-  api.get('/state', (req, res) => {
-    const flow = readFlow(req);
+  api.get('/state', wrap(async (req, res) => {
+    const flow = await readFlow(req);
     if (!flow) return res.status(404).json({ ok: false, error: 'no_flow' });
-    res.json(stateOf(flow));
-  });
+    res.json(await stateOf(flow));
+  }));
 
-  api.post('/captcha', async (req, res) => {
-    const flow = readFlow(req);
+  api.post('/captcha', wrap(async (req, res) => {
+    const flow = await readFlow(req);
     if (!flow) return res.status(404).json({ ok: false, error: 'no_flow' });
-    if (flow.stage !== 0) return res.json(stateOf(flow));
+    if (flow.stage !== 0) return res.json(await stateOf(flow));
     const ok = await verifyTurnstile(cfg, req.body?.token, req.ip, fetchImpl);
     if (!ok) return res.status(400).json({ ok: false, error: 'captcha_failed' });
-    q.advance.run(1, randomToken(18), flow.id);
-    keys.track('captcha_pass');
-    res.json(stateOf(q.get.get(flow.id)));
-  });
+    await db.q('flow_advance', [1, randomToken(18), flow.id]);
+    await keys.track('captcha_pass');
+    res.json(await stateOf(await getFlow(flow.id)));
+  }));
 
   // Client asks for the Linkvertise URL right before leaving; that starts the timer.
-  api.post('/checkpoint', (req, res) => {
-    const flow = readFlow(req);
+  api.post('/checkpoint', wrap(async (req, res) => {
+    const flow = await readFlow(req);
     if (!flow) return res.status(404).json({ ok: false, error: 'no_flow' });
     if (flow.stage < 1 || flow.stage > total || flow.key) return res.status(409).json({ ok: false, error: 'wrong_stage' });
-    q.startCp.run(now(), flow.id);
+    await db.q('flow_start_cp', [now(), flow.id]);
     res.json({ ok: true, url: linkvertiseUrl(cfg, flow.stage, flow.cp_token) });
-  });
+  }));
 
   r.use('/api/flow', api);
 
   // ── Linkvertise returns here ────────────────────────────────────────
-  r.get('/getkey/callback', rateLimit({ windowMs: 60_000, max: 20, name: 'cb' }), async (req, res) => {
+  r.get('/getkey/callback', rateLimit({ windowMs: 60_000, max: 20, name: 'cb' }), wrap(async (req, res) => {
     const fail = (code) => res.redirect(302, `/getkey?error=${code}`);
-    const flow = readFlow(req);
+    const flow = await readFlow(req);
     if (!flow) return fail('session_expired');
     if (flow.key) return res.redirect(302, '/getkey');
     if (flow.stage < 1 || flow.stage > total || !flow.cp_started_at) return fail('bypass');
@@ -136,7 +122,7 @@ function keyflowRouter({ db, cfg, keys, fetchImpl, now = () => Date.now() }) {
       if (!req.query.t || !safeEqual(req.query.t, flow.cp_token)) return fail('bypass');
     }
 
-    const elapsed = (now() - flow.cp_started_at) / 1000;
+    const elapsed = (now() - Number(flow.cp_started_at)) / 1000;
     if (elapsed < cfg.linkvertiseMinSeconds) return fail('too_fast');
 
     if (!cfg.linkvertiseDevMode) {
@@ -144,15 +130,16 @@ function keyflowRouter({ db, cfg, keys, fetchImpl, now = () => Date.now() }) {
       if (!ok) return fail('bypass');
     }
 
-    keys.track('checkpoint_pass');
+    await keys.track('checkpoint_pass');
     if (flow.stage < total) {
-      q.advance.run(flow.stage + 1, randomToken(18), flow.id);
+      await db.q('flow_advance', [flow.stage + 1, randomToken(18), flow.id]);
       return res.redirect(302, '/getkey');
     }
-    const out = issueOrQuota(flow);
-    if (out.error) return fail(out.error);
+    if ((await keys.ipQuotaLeft(flow.ip_hash)) <= 0) return fail('quota');
+    const k = await keys.issueFreeKey(flow.hwid, flow.ip_hash);
+    await db.q('flow_finish', [total + 1, k.key, flow.id]);
     res.redirect(302, '/getkey');
-  });
+  }));
 
   // ── Simulated Linkvertise page (only without Linkvertise config) ────
   if (cfg.linkvertiseDevMode) {
@@ -161,22 +148,23 @@ function keyflowRouter({ db, cfg, keys, fetchImpl, now = () => Date.now() }) {
       if (!target.startsWith(cfg.publicUrl + '/getkey/callback')) return res.status(400).send('bad target');
       const safe = JSON.stringify(target.slice(cfg.publicUrl.length) + '&hash=devhash0000000000');
       res.type('html').send(`<!doctype html><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
-<title>Dev checkpoint</title>
-<body style="background:#141518;color:#f2f2ee;font:16px system-ui;display:grid;place-items:center;min-height:100vh;margin:0">
+<title>Checkpoint</title>
+<body style="background:#131417;color:#f2f1ec;font:16px system-ui;display:grid;place-items:center;min-height:100vh;margin:0">
 <div style="text-align:center;max-width:420px;padding:24px">
-<p style="opacity:.6">Development mode. Linkvertise is not configured, so this page stands in for the ad step.</p>
+<p style="opacity:.6">Test mode. Linkvertise is not connected yet, so this page stands in for the ad step.</p>
 <p id="c" style="font-size:48px;margin:16px 0">${cfg.linkvertiseMinSeconds}</p>
-<a id="go" href="#" style="color:#141518;background:#f2f2ee;padding:12px 20px;border-radius:999px;text-decoration:none;visibility:hidden">Continue</a>
+<a id="go" href="#" style="color:#131417;background:#f2f1ec;padding:12px 20px;border-radius:999px;text-decoration:none;visibility:hidden">Continue</a>
 </div>
 <script nonce="${res.locals.nonce}">let s=${cfg.linkvertiseMinSeconds};const c=document.getElementById('c'),g=document.getElementById('go');g.href=${safe};
 const tick=()=>{c.textContent=s;if(s<=0){g.style.visibility='visible';return}s--;setTimeout(tick,1000)};tick();</script>`);
     });
   }
 
-  const purge = setInterval(() => q.purge.run(now() - FLOW_TTL_MS), 5 * 60 * 1000);
-  purge.unref();
-
   return r;
 }
 
-module.exports = { keyflowRouter, FLOW_COOKIE };
+async function purgeFlows(db, now = Date.now()) {
+  await db.q('flow_purge', [now - FLOW_TTL_MS]);
+}
+
+module.exports = { keyflowRouter, purgeFlows, FLOW_COOKIE };

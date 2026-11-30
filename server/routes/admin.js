@@ -3,6 +3,7 @@
 const express = require('express');
 const { sign, unsign, parseCookies, cookieHeader, safeEqual, isValidHwid } = require('../lib/security');
 const { rateLimit } = require('../lib/rateLimit');
+const { wrap } = require('../lib/wrap');
 
 const ADMIN_COOKIE = 'wk_admin';
 const ADMIN_TTL_SEC = 12 * 3600;
@@ -47,7 +48,7 @@ function adminRouter({ cfg, keys, now = () => Date.now() }) {
 
   r.use(requireAdmin);
 
-  r.get('/stats', (req, res) => res.json({ ok: true, ...keys.stats() }));
+  r.get('/stats', wrap(async (req, res) => res.json({ ok: true, ...(await keys.stats()) })));
 
   r.get('/config', (req, res) => {
     res.json({
@@ -64,51 +65,51 @@ function adminRouter({ cfg, keys, now = () => Date.now() }) {
     });
   });
 
-  r.get('/keys', (req, res) => {
+  r.get('/keys', wrap(async (req, res) => {
     const limit = Math.min(200, Math.max(1, Number(req.query.limit) || 50));
     const offset = Math.max(0, Number(req.query.offset) || 0);
     const type = ['free', 'premium', 'lifetime'].includes(req.query.type) ? req.query.type : '';
     const status = ['active', 'expired', 'revoked'].includes(req.query.status) ? req.query.status : '';
     const search = String(req.query.search || '').slice(0, 128);
-    res.json({ ok: true, ...keys.list({ search, type, status, limit, offset }) });
-  });
+    res.json({ ok: true, ...await keys.list({ search, type, status, limit, offset }) });
+  }));
 
-  r.post('/keys', (req, res) => {
+  r.post('/keys', wrap(async (req, res) => {
     const type = req.body?.type === 'lifetime' ? 'lifetime' : 'premium';
     const count = Math.min(500, Math.max(1, Number(req.body?.count) || 1));
     const durationHours = type === 'lifetime' ? null : Math.min(24 * 3650, Math.max(1, Number(req.body?.durationHours) || 24 * 30));
     const note = req.body?.note ? String(req.body.note).slice(0, 200) : null;
-    res.json({ ok: true, keys: keys.createKeys({ type, durationHours, count, note }) });
-  });
+    res.json({ ok: true, keys: await keys.createKeys({ type, durationHours, count, note }) });
+  }));
 
-  r.post('/keys/:key/revoke', (req, res) => {
-    const ok = keys.setRevoked(req.params.key, req.body?.revoked !== false);
+  r.post('/keys/:key/revoke', wrap(async (req, res) => {
+    const ok = await keys.setRevoked(req.params.key, req.body?.revoked !== false);
     res.status(ok ? 200 : 404).json({ ok });
-  });
+  }));
 
-  r.post('/keys/:key/reset-hwid', (req, res) => {
-    const ok = keys.resetHwid(req.params.key);
+  r.post('/keys/:key/reset-hwid', wrap(async (req, res) => {
+    const ok = await keys.resetHwid(req.params.key);
     res.status(ok ? 200 : 404).json({ ok });
-  });
+  }));
 
-  r.delete('/keys/:key', (req, res) => {
-    const ok = keys.remove(req.params.key);
+  r.delete('/keys/:key', wrap(async (req, res) => {
+    const ok = await keys.remove(req.params.key);
     res.status(ok ? 200 : 404).json({ ok });
-  });
+  }));
 
-  r.get('/blacklist', (req, res) => res.json({ ok: true, entries: keys.blacklistList() }));
+  r.get('/blacklist', wrap(async (req, res) => res.json({ ok: true, entries: await keys.blacklistList() })));
 
-  r.post('/blacklist', (req, res) => {
+  r.post('/blacklist', wrap(async (req, res) => {
     const hwid = String(req.body?.hwid || '').trim();
     if (!isValidHwid(hwid)) return res.status(400).json({ ok: false, error: 'bad_hwid' });
-    keys.blacklistAdd(hwid, req.body?.reason ? String(req.body.reason).slice(0, 200) : null);
+    await keys.blacklistAdd(hwid, req.body?.reason ? String(req.body.reason).slice(0, 200) : null);
     res.json({ ok: true });
-  });
+  }));
 
-  r.delete('/blacklist/:hwid', (req, res) => {
-    const ok = keys.blacklistRemove(req.params.hwid);
+  r.delete('/blacklist/:hwid', wrap(async (req, res) => {
+    const ok = await keys.blacklistRemove(req.params.hwid);
     res.status(ok ? 200 : 404).json({ ok });
-  });
+  }));
 
   return r;
 }

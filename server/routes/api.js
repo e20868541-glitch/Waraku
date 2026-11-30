@@ -5,6 +5,7 @@ const path = require('node:path');
 const express = require('express');
 const { isValidHwid } = require('../lib/security');
 const { rateLimit } = require('../lib/rateLimit');
+const { wrap } = require('../lib/wrap');
 
 const MESSAGES = {
   valid: 'Key is valid',
@@ -30,22 +31,22 @@ function apiRouter({ cfg, keys, rootDir, now = () => Date.now() }) {
     }
   };
 
-  const validate = (req, res) => {
+  const validate = wrap(async (req, res) => {
     const src = req.method === 'GET' ? req.query : req.body || {};
     const key = String(src.key || '').trim();
     const hwid = String(src.hwid || '').trim();
     if (!key || !isValidHwid(hwid)) {
       return res.status(400).json({ ok: false, valid: false, status: 'bad_request', message: 'key and hwid are required' });
     }
-    const { status, key: row } = keys.validate(key, hwid);
+    const { status, key: row } = await keys.validate(key, hwid);
     const out = { ok: true, valid: status === 'valid', status, message: MESSAGES[status] };
     if (row && status === 'valid') {
       out.type = row.type;
-      out.expiresAt = row.expires_at;
-      out.remainingSeconds = row.expires_at == null ? null : Math.max(0, Math.floor((row.expires_at - now()) / 1000));
+      out.expiresAt = row.expires_at == null ? null : Number(row.expires_at);
+      out.remainingSeconds = row.expires_at == null ? null : Math.max(0, Math.floor((Number(row.expires_at) - now()) / 1000));
     }
     res.json(out);
-  };
+  });
 
   const v1 = express.Router();
   v1.use(rateLimit({ windowMs: 60_000, max: 60, name: 'api' }));
@@ -70,10 +71,11 @@ function apiRouter({ cfg, keys, rootDir, now = () => Date.now() }) {
     });
   });
 
-  v1.get('/stats', (req, res) => {
-    const s = keys.stats();
+  v1.get('/stats', wrap(async (req, res) => {
+    const s = await keys.stats();
+    res.setHeader('Cache-Control', 'public, max-age=30, s-maxage=30');
     res.json({ ok: true, activeKeys: s.activeKeys, issued24h: s.issued24h, validations24h: s.validations24h });
-  });
+  }));
 
   v1.get('/games', (req, res) => res.json({ ok: true, games: readJson(gamesPath) }));
   v1.get('/changelog', (req, res) => res.json({ ok: true, entries: readJson(changelogPath) }));

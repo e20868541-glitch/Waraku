@@ -18,16 +18,28 @@ function list(v) {
 }
 
 function loadConfig(env = process.env) {
-  const production = env.NODE_ENV === 'production';
+  const production = env.NODE_ENV === 'production' || !!env.VERCEL;
+  // On Vercel, fall back to the project's production domain.
+  const vercelUrl = env.VERCEL_PROJECT_PRODUCTION_URL ? `https://${env.VERCEL_PROJECT_PRODUCTION_URL}` : '';
 
   const cfg = {
     production,
     port: int(env.PORT, 3000, 1, 65535),
-    publicUrl: (env.PUBLIC_URL || 'http://localhost:3000').replace(/\/+$/, ''),
-    trustProxy: env.TRUST_PROXY === '1' || env.TRUST_PROXY === 'true',
+    publicUrl: (env.PUBLIC_URL || vercelUrl || 'http://localhost:3000').replace(/\/+$/, ''),
+    trustProxy: env.TRUST_PROXY === '1' || env.TRUST_PROXY === 'true' || !!env.VERCEL,
     sessionSecret: env.SESSION_SECRET || '',
     adminPassword: env.ADMIN_PASSWORD || '',
     dbPath: env.DB_PATH || 'data/waraku.db',
+    // Production database: Supabase (see supabase/migrations). Empty → local SQLite.
+    supabaseUrl: (env.SUPABASE_URL || '').trim(),
+    supabaseKey: (env.SUPABASE_PUBLISHABLE_KEY || '').trim(),
+    dbSecret: env.WARAKU_DB_SECRET || '',
+    // Only trust Cloudflare's client-IP header when the site really sits behind Cloudflare.
+    behindCloudflare: env.BEHIND_CLOUDFLARE === '1',
+    // Lets the site run before Turnstile/Linkvertise are connected (captcha always passes,
+    // checkpoint is a local stand-in). Remove once real keys are set.
+    allowTestMode: env.ALLOW_TEST_MODE === '1',
+    cronSecret: env.CRON_SECRET || '',
 
     keyPrefix: (env.KEY_PREFIX || 'WARAKU').toUpperCase().replace(/[^A-Z0-9]/g, '') || 'WARAKU',
     keyDurationHours: int(env.KEY_DURATION_HOURS, 24, 1, 24 * 365),
@@ -55,11 +67,18 @@ function loadConfig(env = process.env) {
     if (production) problems.push('SESSION_SECRET is required in production');
     cfg.sessionSecret = crypto.randomBytes(32).toString('hex');
   }
+  if (cfg.supabaseUrl && (!cfg.supabaseKey || !cfg.dbSecret)) {
+    problems.push('SUPABASE_URL needs SUPABASE_PUBLISHABLE_KEY and WARAKU_DB_SECRET');
+  }
   if (production) {
     if (!cfg.adminPassword) problems.push('ADMIN_PASSWORD is required in production');
-    if (cfg.turnstileTestMode) problems.push('TURNSTILE_SECRET_KEY is required in production');
-    if (cfg.linkvertiseDevMode) problems.push('LINKVERTISE_USER_ID or LINKVERTISE_LINKS is required in production');
+    if (!cfg.supabaseUrl && env.VERCEL) problems.push('SUPABASE_URL is required on Vercel (no persistent disk)');
+    if (!cfg.allowTestMode) {
+      if (cfg.turnstileTestMode) problems.push('TURNSTILE_SECRET_KEY is required in production (or ALLOW_TEST_MODE=1)');
+      if (cfg.linkvertiseDevMode) problems.push('LINKVERTISE_USER_ID or LINKVERTISE_LINKS is required in production (or ALLOW_TEST_MODE=1)');
+    }
   }
+  cfg.testMode = cfg.turnstileTestMode || cfg.linkvertiseDevMode;
   if (!cfg.linkvertiseUserId && cfg.linkvertiseLinks.length > 0 && cfg.linkvertiseLinks.length < cfg.checkpoints) {
     problems.push(`CHECKPOINTS=${cfg.checkpoints} but only ${cfg.linkvertiseLinks.length} LINKVERTISE_LINKS given`);
   }
