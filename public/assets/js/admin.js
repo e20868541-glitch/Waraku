@@ -4,200 +4,398 @@
   const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
   const nf = new Intl.NumberFormat('ru');
   const df = new Intl.DateTimeFormat('ru', { dateStyle: 'short', timeStyle: 'short' });
+  const TABS = ['overview', 'games', 'keys', 'changelog', 'loads', 'blacklist', 'settings'];
+  const STATUS = { working: 'Работает', updating: 'Обновляется', hidden: 'Скрыта' };
+  const ERRORS = {
+    name_required: 'Укажите название игры.',
+    bad_url: 'Ссылка должна начинаться с https://',
+    version_and_changes_required: 'Укажите версию и хотя бы один пункт.',
+    too_large: 'Скрипт слишком большой: максимум около 4 МБ.',
+    bad_hwid: 'Неверный формат HWID.',
+  };
 
-  const PAGE = 25;
-  let offset = 0;
-  let total = 0;
-
+  // ── helpers ──────────────────────────────────────────────────────────
   let toastTimer;
   function toast(msg) {
     const el = $('.toast');
     el.textContent = msg;
     el.classList.add('show');
     clearTimeout(toastTimer);
-    toastTimer = setTimeout(() => el.classList.remove('show'), 1800);
+    toastTimer = setTimeout(() => el.classList.remove('show'), 2000);
   }
 
   async function api(path, method = 'GET', body) {
     const opt = { method, credentials: 'same-origin', headers: {} };
-    if (body !== undefined || method !== 'GET') {
+    if (method !== 'GET') {
       opt.headers['content-type'] = 'application/json';
       opt.body = JSON.stringify(body || {});
     }
-    const res = await fetch('/api/admin' + path, opt);
-    if (res.status === 401 && path !== '/login') { show(false); throw new Error('unauthorized'); }
-    return res.json();
+    let res;
+    try {
+      res = await fetch('/api/admin' + path, opt);
+    } catch {
+      toast('Нет связи с сервером');
+      throw new Error('network');
+    }
+    if (res.status === 401 && path !== '/login') { showApp(false); throw new Error('unauthorized'); }
+    const data = await res.json().catch(() => ({ ok: false, error: res.status === 413 ? 'too_large' : 'internal' }));
+    if (!res.ok && data.error && path !== '/login') toast(ERRORS[data.error] || 'Ошибка: ' + data.error);
+    return data;
   }
 
-  function show(authed) {
+  async function copyText(text) {
+    try { await navigator.clipboard.writeText(text); toast('Скопировано'); } catch { toast('Не удалось скопировать'); }
+  }
+
+  const fmtSize = (n) => (n < 1024 ? `${n} Б` : n < 1048576 ? `${(n / 1024).toFixed(1)} КБ` : `${(n / 1048576).toFixed(2)} МБ`);
+  const empty = (cols, text) => `<tr><td colspan="${cols}" class="empty-row">${esc(text)}</td></tr>`;
+
+  // ── routing ──────────────────────────────────────────────────────────
+  const loaded = {};
+  function route() {
+    const tab = TABS.includes(location.hash.slice(1)) ? location.hash.slice(1) : 'overview';
+    document.querySelectorAll('[data-tab]').forEach((s) => { s.hidden = s.dataset.tab !== tab; });
+    document.querySelectorAll('.side-nav a').forEach((a) => a.setAttribute('aria-current', a.getAttribute('href') === '#' + tab ? 'page' : 'false'));
+    LOADERS[tab]();
+    loaded[tab] = true;
+  }
+
+  function showApp(authed) {
     $('#login-view').hidden = authed;
-    $('#dash-view').hidden = !authed;
-    $('#logout').hidden = !authed;
+    $('#app').hidden = !authed;
+    if (authed) route();
   }
 
-  async function loadStats() {
-    const s = await api('/stats');
+  // ── overview ─────────────────────────────────────────────────────────
+  async function loadOverview() {
+    const [s, info] = await Promise.all([api('/stats'), fetch('/api/v1/info').then((r) => r.json()).catch(() => null)]);
     $('#tiles').innerHTML = [
       [s.activeKeys, 'активных ключей'],
       [s.issued24h, 'выдано за 24 часа'],
-      [s.validations24h, 'запусков за 24 часа'],
-      [s.premiumKeys, 'премиум-ключей'],
-    ].map(([n, l]) => `<div class="tile"><b>${nf.format(n)}</b><span>${l}</span></div>`).join('');
+      [s.loads24h, 'загрузок скрипта за 24 часа'],
+      [s.games, s.games === 1 ? 'игра' : 'игр в хабе'],
+    ].map(([n, l]) => `<div class="tile"><b>${nf.format(n || 0)}</b><span>${l}</span></div>`).join('');
 
     const max = Math.max(1, ...s.hourly.map((h) => h.n));
     const hf = new Intl.DateTimeFormat('ru', { hour: '2-digit', minute: '2-digit' });
     $('#chart').innerHTML = s.hourly.map((h) => `<i style="height:${(h.n / max) * 100}%" title="${hf.format(new Date(h.t))}: ${h.n}"></i>`).join('');
     $('#chart').setAttribute('aria-label', `Ключей по часам за 24 часа, максимум ${max} в час`);
-    if (!$('.chart-axis')) $('#chart').insertAdjacentHTML('afterend', '<div class="chart-axis"><span>24 ч назад</span><span>сейчас</span></div>');
 
     const f = s.funnel24h;
     const top = Math.max(1, f.started);
     $('#funnel').innerHTML = [
-      ['Открыли страницу', f.started],
+      ['Начали получать', f.started],
       ['Прошли капчу', f.captcha],
       ['Пройдено чекпоинтов', f.checkpoint],
       ['Получили ключ', f.issued],
     ].map(([l, n]) => `<li><span>${l}</span><div class="track"><i style="width:${Math.min(100, (n / top) * 100)}%"></i></div><b>${nf.format(n)}</b></li>`).join('');
+    if (info?.loadstring) $('#loader-line').textContent = info.loadstring;
   }
+
+  // ── games ────────────────────────────────────────────────────────────
+  let editingId = null;
+  let scriptDirty = false;
+
+  async function loadGames() {
+    const { games = [] } = await api('/games');
+    $('#games-body').innerHTML = games.length ? games.map((g) => `
+      <tr>
+        <td><b>${esc(g.name)}</b>${g.features.length ? `<div class="hint">${esc(g.features.join(', '))}</div>` : ''}</td>
+        <td class="h" title="${esc(g.placeIds)}">${g.placeIds === '*' ? 'любая игра' : esc(g.placeIds || 'не указан')}</td>
+        <td><span class="pill ${g.status === 'updating' ? 'updating' : g.status === 'hidden' ? 'hidden-s' : ''}">${STATUS[g.status]}</span></td>
+        <td>${g.scriptSize ? `${fmtSize(g.scriptSize)}, v${g.version}` : '<span class="pill bad">нет кода</span>'}</td>
+        <td>${df.format(new Date(g.updatedAt))}</td>
+        <td><div class="acts"><button type="button" data-edit="${g.id}">Изменить</button></div></td>
+      </tr>`).join('') : empty(6, 'Игр пока нет. Нажмите «Добавить игру», укажите Place ID и вставьте скрипт.');
+  }
+
+  function openEditor(game) {
+    editingId = game?.id ?? null;
+    scriptDirty = false;
+    $('#game-form-title').textContent = game ? `Игра: ${game.name}` : 'Новая игра';
+    $('#g-name').value = game?.name || '';
+    $('#g-places').value = game?.placeIds || '';
+    $('#g-status').value = game?.status || 'working';
+    $('#g-sort').value = game?.sort ?? 0;
+    $('#g-features').value = (game?.features || []).join('\n');
+    $('#g-script').value = game?.script || '';
+    $('#game-delete').hidden = !game;
+    $('#game-error').hidden = true;
+    updateSize();
+    $('#game-form').hidden = false;
+    $('#game-form').scrollIntoView({ behavior: 'smooth', block: 'start' });
+    $('#g-name').focus({ preventScroll: true });
+  }
+
+  function closeEditor() {
+    $('#game-form').hidden = true;
+    editingId = null;
+  }
+
+  function updateSize() {
+    const n = new Blob([$('#g-script').value]).size;
+    $('#g-size').textContent = n ? fmtSize(n) : 'пусто';
+  }
+
+  async function saveGame(e) {
+    e.preventDefault();
+    const body = {
+      name: $('#g-name').value,
+      placeIds: $('#g-places').value,
+      status: $('#g-status').value,
+      sort: $('#g-sort').value,
+      features: $('#g-features').value,
+    };
+    if (editingId == null || scriptDirty) body.script = $('#g-script').value;
+    const r = editingId == null ? await api('/games', 'POST', body) : await api(`/games/${editingId}`, 'PUT', body);
+    if (!r.ok) {
+      $('#game-error').textContent = ERRORS[r.error] || 'Не удалось сохранить.';
+      $('#game-error').hidden = false;
+      return;
+    }
+    if (!body.placeIds.trim()) toast('Сохранено. Без Place ID скрипт не будет выдаваться.');
+    else toast('Игра сохранена');
+    closeEditor();
+    loadGames();
+  }
+
+  // ── keys ─────────────────────────────────────────────────────────────
+  const PAGE = 25;
+  let offset = 0;
 
   function keyStatus(k) {
     if (k.revoked) return 'отозван';
-    if (k.expiresAt == null) return k.hwid ? 'навсегда' : (k.durationMs ? `${Math.round(k.durationMs / 86400000)} дн. после запуска` : 'навсегда');
+    if (k.expiresAt == null) return k.hwid || !k.durationMs ? 'навсегда' : `${Math.round(k.durationMs / 86400000)} дн. после запуска`;
     if (k.expiresAt <= Date.now()) return 'истёк';
     return df.format(new Date(k.expiresAt));
   }
 
   async function loadKeys() {
-    const fd = new FormData($('#filters'));
-    const qs = new URLSearchParams({ limit: PAGE, offset, search: fd.get('search') || '', type: fd.get('type') || '', status: fd.get('status') || '' });
+    const qs = new URLSearchParams({ limit: PAGE, offset, search: $('#f-search').value, type: $('#f-type').value, status: $('#f-status').value });
     const r = await api('/keys?' + qs);
-    total = r.total;
-    $('#keys-body').innerHTML = r.rows.length ? r.rows.map((k) => {
+    const total = r.total || 0;
+    $('#keys-body').innerHTML = r.rows?.length ? r.rows.map((k) => {
       const dead = k.revoked || (k.expiresAt && k.expiresAt <= Date.now());
+      const key = esc(k.key);
       return `<tr class="${dead ? 'dead' : ''}">
-        <td class="k">${esc(k.key)}</td>
+        <td class="mono">${key}</td>
         <td>${esc(k.type)}${k.note ? `<div class="hint">${esc(k.note)}</div>` : ''}</td>
         <td class="h" title="${esc(k.hwid || '')}">${esc(k.hwid || 'не привязан')}</td>
         <td>${esc(keyStatus(k))}</td>
         <td>${nf.format(k.uses)}</td>
         <td><div class="acts">
-          <button type="button" data-act="copy" data-key="${esc(k.key)}">Копировать</button>
-          ${k.hwid ? `<button type="button" data-act="reset" data-key="${esc(k.key)}">Сбросить HWID</button>` : ''}
-          <button type="button" data-act="${k.revoked ? 'restore' : 'revoke'}" data-key="${esc(k.key)}">${k.revoked ? 'Вернуть' : 'Отозвать'}</button>
-          <button type="button" class="danger" data-act="delete" data-key="${esc(k.key)}">Удалить</button>
+          <button type="button" data-act="copy" data-key="${key}">Копировать</button>
+          ${k.hwid ? `<button type="button" data-act="reset" data-key="${key}">Сбросить HWID</button>` : ''}
+          <button type="button" data-act="${k.revoked ? 'restore' : 'revoke'}" data-key="${key}">${k.revoked ? 'Вернуть' : 'Отозвать'}</button>
+          <button type="button" class="danger" data-act="delete" data-key="${key}">Удалить</button>
         </div></td></tr>`;
-    }).join('') : '<tr><td colspan="6" class="muted">Ключей по этому фильтру нет. Создайте премиум-ключ ниже или дождитесь первых выдач.</td></tr>';
+    }).join('') : empty(6, 'Ключей по этому фильтру нет.');
     $('#keys-count').textContent = total ? `${offset + 1}–${Math.min(offset + PAGE, total)} из ${nf.format(total)}` : '';
     $('#prev').disabled = offset === 0;
     $('#next').disabled = offset + PAGE >= total;
   }
 
+  // ── changelog ────────────────────────────────────────────────────────
+  async function loadChangelog() {
+    if (!$('#log-date').value) $('#log-date').value = new Date().toISOString().slice(0, 10);
+    const { entries = [] } = await api('/changelog');
+    $('#log-list').innerHTML = entries.length ? entries.map((e) => `
+      <li><div><b>${esc(e.version)}</b> <span class="hint">${esc(e.date)}</span>
+        <ul>${e.changes.map((c) => `<li>${esc(c)}</li>`).join('')}</ul></div>
+        <button class="btn btn-sm danger" type="button" data-del-log="${e.id}">Удалить</button></li>`).join('')
+      : '<li class="empty-li">Записей пока нет.</li>';
+  }
+
+  // ── loads ────────────────────────────────────────────────────────────
+  async function loadLoads() {
+    const q = $('#loads-search').value.trim();
+    const { loads = [] } = await api('/loads?search=' + encodeURIComponent(q));
+    $('#loads-body').innerHTML = loads.length ? loads.map((l) => `
+      <tr>
+        <td>${df.format(new Date(l.createdAt))}</td>
+        <td>${l.ok ? '<span class="pill">выдан</span>' : `<span class="pill bad">${esc(l.reason || 'отказ')}</span>`}</td>
+        <td>${esc(l.gameName || (l.placeId ? 'place ' + l.placeId : '—'))}</td>
+        <td class="mono">${esc(l.key || '—')}</td>
+        <td class="h" title="${esc(l.hwid || '')}">${esc(l.hwid || '—')}</td>
+        <td class="mono">${esc(l.fp || '—')}</td>
+      </tr>`).join('') : empty(6, q ? 'По этому запросу ничего не найдено.' : 'Загрузок пока не было.');
+  }
+
+  // ── blacklist ────────────────────────────────────────────────────────
   async function loadBlacklist() {
-    const r = await api('/blacklist');
-    $('#bl-list').innerHTML = r.entries.length ? r.entries.map((e) => `
+    const { entries = [] } = await api('/blacklist');
+    $('#bl-list').innerHTML = entries.length ? entries.map((e) => `
       <li><div><code>${esc(e.hwid)}</code>${e.reason ? `<div class="hint">${esc(e.reason)}</div>` : ''}</div>
       <button class="btn btn-sm" type="button" data-unban="${esc(e.hwid)}">Разблокировать</button></li>`).join('')
-      : '<li class="muted">Список пуст.</li>';
+      : '<li class="empty-li">Список пуст.</li>';
   }
 
-  async function loadConfig() {
-    const c = await api('/config');
-    const rows = [
+  // ── settings ─────────────────────────────────────────────────────────
+  async function loadSettings() {
+    const [{ settings: s }, c] = await Promise.all([api('/settings'), api('/config')]);
+    $('#s-discord').value = s.discord_url;
+    $('#s-announce').value = s.announcement;
+    $('#s-exec').value = s.executors;
+    $('#s-enabled').checked = s.keys_enabled !== '0';
+    $('#s-hours').value = s.key_hours;
+    $('#s-cps').value = s.checkpoints;
+    $('#s-maxip').value = s.max_keys_per_ip;
+    const on = (v) => (v === 'test' ? 'тестовый режим' : v === 'off' ? 'выключено' : 'подключено');
+    $('#cfg').innerHTML = [
       ['Адрес сайта', c.publicUrl],
-      ['Префикс ключа', c.keyPrefix],
-      ['Срок бесплатного ключа', `${c.keyDurationHours} ч`],
-      ['Лимит ключей на IP в сутки', c.maxKeysPerIpPerDay],
-      ['Чекпоинтов Linkvertise', c.checkpoints],
+      ['База данных', c.database === 'supabase' ? 'Supabase' : 'локальная SQLite'],
+      ['Cloudflare Turnstile', on(c.turnstile)],
+      ['Linkvertise', on(c.linkvertise)],
+      ['Защита от обхода Linkvertise', on(c.antiBypass)],
       ['Минимум секунд на чекпоинт', c.linkvertiseMinSeconds],
-      ['Cloudflare Turnstile', c.turnstile],
-      ['Linkvertise', c.linkvertise],
-      ['Anti-bypass', c.antiBypass],
-    ];
-    $('#cfg').innerHTML = rows.map(([k, v]) => `<dt>${esc(k)}</dt><dd>${esc(v)}</dd>`).join('');
+    ].map(([k, v]) => `<dt>${esc(k)}</dt><dd>${esc(v)}</dd>`).join('');
   }
 
-  const loadAll = () => Promise.all([loadStats(), loadKeys(), loadBlacklist(), loadConfig()]);
+  const LOADERS = { overview: loadOverview, games: loadGames, keys: loadKeys, changelog: loadChangelog, loads: loadLoads, blacklist: loadBlacklist, settings: loadSettings };
 
+  // ── wiring ───────────────────────────────────────────────────────────
   document.addEventListener('DOMContentLoaded', async () => {
+    window.addEventListener('hashchange', () => { if (!$('#app').hidden) route(); });
+
     $('#login-form').addEventListener('submit', async (e) => {
       e.preventDefault();
-      const r = await api('/login', 'POST', { password: e.target.password.value });
-      if (r.ok) {
-        show(true);
-        loadAll();
-      } else {
-        const el = $('#login-error');
-        el.textContent = r.error === 'admin_disabled' ? 'Админка выключена: задайте ADMIN_PASSWORD в .env.' : r.error === 'rate_limited' ? 'Слишком много попыток. Подождите 15 минут.' : 'Неверный пароль.';
-        el.hidden = false;
-      }
+      const r = await api('/login', 'POST', { password: $('#login-password').value });
+      if (r.ok) { $('#login-password').value = ''; showApp(true); return; }
+      const el = $('#login-error');
+      el.textContent = r.error === 'admin_disabled' ? 'Админка выключена: задайте ADMIN_PASSWORD.' : r.error === 'rate_limited' ? 'Слишком много попыток. Подождите 15 минут.' : 'Неверный пароль.';
+      el.hidden = false;
+    });
+    $('#logout').addEventListener('click', async () => { await api('/logout', 'POST'); showApp(false); });
+    document.addEventListener('click', (e) => {
+      const b = e.target.closest('[data-copy]');
+      if (b) copyText($(b.dataset.copy).textContent);
     });
 
-    $('#logout').addEventListener('click', async () => { await api('/logout', 'POST'); show(false); });
+    // games
+    $('#game-new').addEventListener('click', () => openEditor(null));
+    $('#game-cancel').addEventListener('click', closeEditor);
+    $('#game-form').addEventListener('submit', saveGame);
+    $('#g-script').addEventListener('input', () => { scriptDirty = true; updateSize(); });
+    $('#g-script').addEventListener('keydown', (e) => {
+      if (e.key !== 'Tab' || e.shiftKey) return;
+      e.preventDefault();
+      const t = e.target;
+      t.setRangeText('    ', t.selectionStart, t.selectionEnd, 'end');
+      scriptDirty = true;
+    });
+    $('#g-file').addEventListener('change', async (e) => {
+      const f = e.target.files[0];
+      if (!f) return;
+      if (f.size > 4 * 1024 * 1024) { toast(ERRORS.too_large); return; }
+      $('#g-script').value = await f.text();
+      scriptDirty = true;
+      updateSize();
+      e.target.value = '';
+      toast(`Загружен ${f.name}`);
+    });
+    $('#games-body').addEventListener('click', async (e) => {
+      const b = e.target.closest('[data-edit]');
+      if (!b) return;
+      const r = await api(`/games/${b.dataset.edit}`);
+      if (r.ok) openEditor(r.game);
+    });
+    $('#game-delete').addEventListener('click', async () => {
+      if (editingId == null || !confirm('Удалить игру вместе со скриптом? Это нельзя отменить.')) return;
+      const r = await api(`/games/${editingId}`, 'DELETE');
+      if (r.ok) { toast('Игра удалена'); closeEditor(); loadGames(); }
+    });
 
+    // keys
     let deb;
     $('#filters').addEventListener('input', () => { clearTimeout(deb); deb = setTimeout(() => { offset = 0; loadKeys(); }, 250); });
     $('#filters').addEventListener('submit', (e) => e.preventDefault());
     $('#prev').addEventListener('click', () => { offset = Math.max(0, offset - PAGE); loadKeys(); });
     $('#next').addEventListener('click', () => { offset += PAGE; loadKeys(); });
-
     $('#keys-body').addEventListener('click', async (e) => {
       const b = e.target.closest('button[data-act]');
       if (!b) return;
       const key = b.dataset.key;
       const enc = encodeURIComponent(key);
-      if (b.dataset.act === 'copy') {
-        await navigator.clipboard.writeText(key).catch(() => {});
-        return toast('Ключ скопирован');
-      }
-      if (b.dataset.act === 'reset') { await api(`/keys/${enc}/reset-hwid`, 'POST', {}); toast('HWID сброшен'); }
+      if (b.dataset.act === 'copy') return copyText(key);
+      if (b.dataset.act === 'reset') { await api(`/keys/${enc}/reset-hwid`, 'POST'); toast('HWID сброшен'); }
       if (b.dataset.act === 'revoke') { await api(`/keys/${enc}/revoke`, 'POST', { revoked: true }); toast('Ключ отозван'); }
       if (b.dataset.act === 'restore') { await api(`/keys/${enc}/revoke`, 'POST', { revoked: false }); toast('Ключ возвращён'); }
       if (b.dataset.act === 'delete') {
         if (!confirm(`Удалить ключ ${key}? Это нельзя отменить.`)) return;
-        await api(`/keys/${enc}`, 'DELETE', {});
+        await api(`/keys/${enc}`, 'DELETE');
         toast('Ключ удалён');
       }
       loadKeys();
-      loadStats();
     });
-
-    const genForm = $('#gen-form');
-    genForm.type.addEventListener('change', () => { genForm.days.disabled = genForm.type.value === 'lifetime'; });
-    genForm.addEventListener('submit', async (e) => {
+    $('#gen-type').addEventListener('change', () => { $('#gen-days').disabled = $('#gen-type').value === 'lifetime'; });
+    $('#gen-form').addEventListener('submit', async (e) => {
       e.preventDefault();
-      const f = e.target;
       const r = await api('/keys', 'POST', {
-        type: f.type.value,
-        durationHours: Number(f.days.value) * 24,
-        count: Number(f.count.value),
-        note: f.note.value || null,
+        type: $('#gen-type').value,
+        durationHours: Number($('#gen-days').value) * 24,
+        count: Number($('#gen-count').value),
+        note: $('#gen-note').value || null,
       });
-      if (r.ok) {
-        const out = $('#gen-out');
-        out.value = r.keys.join('\n');
-        out.hidden = false;
-        out.select();
-        toast(`Создано ключей: ${r.keys.length}`);
-        loadKeys();
-        loadStats();
-      }
+      if (!r.ok) return;
+      const out = $('#gen-out');
+      out.value = r.keys.join('\n');
+      out.hidden = false;
+      out.select();
+      toast(`Создано ключей: ${r.keys.length}`);
+      loadKeys();
     });
 
+    // changelog
+    $('#log-form').addEventListener('submit', async (e) => {
+      e.preventDefault();
+      const r = await api('/changelog', 'POST', { version: $('#log-version').value, date: $('#log-date').value, changes: $('#log-changes').value });
+      if (!r.ok) return;
+      $('#log-version').value = '';
+      $('#log-changes').value = '';
+      toast('Опубликовано');
+      loadChangelog();
+    });
+    $('#log-list').addEventListener('click', async (e) => {
+      const b = e.target.closest('[data-del-log]');
+      if (!b || !confirm('Удалить эту запись?')) return;
+      await api(`/changelog/${b.dataset.delLog}`, 'DELETE');
+      loadChangelog();
+    });
+
+    // loads
+    let debL;
+    $('#loads-search').addEventListener('input', () => { clearTimeout(debL); debL = setTimeout(loadLoads, 300); });
+
+    // blacklist
     $('#bl-form').addEventListener('submit', async (e) => {
       e.preventDefault();
-      const r = await api('/blacklist', 'POST', { hwid: e.target.hwid.value.trim(), reason: e.target.reason.value });
-      if (r.ok) { e.target.reset(); toast('HWID заблокирован'); loadBlacklist(); loadStats(); } else toast('Неверный формат HWID');
+      const r = await api('/blacklist', 'POST', { hwid: $('#bl-hwid').value.trim(), reason: $('#bl-reason').value });
+      if (r.ok) { e.target.reset(); toast('Устройство заблокировано'); loadBlacklist(); }
     });
     $('#bl-list').addEventListener('click', async (e) => {
-      const b = e.target.closest('button[data-unban]');
+      const b = e.target.closest('[data-unban]');
       if (!b) return;
-      await api(`/blacklist/${encodeURIComponent(b.dataset.unban)}`, 'DELETE', {});
-      toast('HWID разблокирован');
+      await api(`/blacklist/${encodeURIComponent(b.dataset.unban)}`, 'DELETE');
+      toast('Устройство разблокировано');
       loadBlacklist();
     });
 
+    // settings
+    $('#settings-form').addEventListener('submit', async (e) => {
+      e.preventDefault();
+      const r = await api('/settings', 'PUT', {
+        discord_url: $('#s-discord').value.trim(),
+        announcement: $('#s-announce').value.trim(),
+        executors: $('#s-exec').value,
+        keys_enabled: $('#s-enabled').checked ? '1' : '0',
+        key_hours: $('#s-hours').value,
+        checkpoints: $('#s-cps').value,
+        max_keys_per_ip: $('#s-maxip').value,
+      });
+      if (r.ok) toast('Настройки сохранены');
+    });
+
     const me = await api('/me');
-    show(me.admin);
-    if (me.admin) loadAll();
+    showApp(!!me.admin);
   });
 })();

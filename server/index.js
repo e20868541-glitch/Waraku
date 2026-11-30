@@ -6,6 +6,7 @@ const express = require('express');
 const { loadConfig } = require('./config');
 const { openDb } = require('./db');
 const { createKeyStore } = require('./lib/keys');
+const { createContent } = require('./lib/content');
 const { hashIp, safeEqual } = require('./lib/security');
 const { wrap } = require('./lib/wrap');
 const { keyflowRouter, purgeFlows } = require('./routes/keyflow');
@@ -18,6 +19,7 @@ const PUBLIC = path.join(ROOT, 'public');
 function createApp({ cfg = loadConfig(), db, fetchImpl = fetch, now = () => Date.now() } = {}) {
   db = db || openDb(cfg);
   const keys = createKeyStore(db, cfg, now);
+  const content = createContent(db, cfg, now);
   const app = express();
 
   app.disable('x-powered-by');
@@ -47,9 +49,9 @@ function createApp({ cfg = loadConfig(), db, fetchImpl = fetch, now = () => Date
     next();
   });
 
-  app.use(keyflowRouter({ db, cfg, keys, fetchImpl, now }));
-  app.use(apiRouter({ cfg, keys, rootDir: ROOT, now }));
-  app.use('/api/admin', adminRouter({ cfg, keys, now }));
+  app.use(keyflowRouter({ db, cfg, keys, content, fetchImpl, now }));
+  app.use(apiRouter({ cfg, keys, content, rootDir: ROOT, now }));
+  app.use('/api/admin', adminRouter({ cfg, keys, content, now }));
 
   // Daily housekeeping (Vercel Cron calls this with Authorization: Bearer $CRON_SECRET).
   app.get('/api/cron/cleanup', wrap(async (req, res) => {
@@ -70,12 +72,15 @@ function createApp({ cfg = loadConfig(), db, fetchImpl = fetch, now = () => Date
   // eslint-disable-next-line no-unused-vars
   app.use((err, req, res, next) => {
     if (err.type === 'entity.parse.failed') return res.status(400).json({ ok: false, error: 'bad_json' });
+    if (err.type === 'entity.too.large') return res.status(413).json({ ok: false, error: 'too_large' });
+    if (err.status === 400) return res.status(400).json({ ok: false, error: err.message });
     console.error(err);
     if (req.path.startsWith('/getkey/callback')) return res.redirect(302, '/getkey?error=generic');
     res.status(500).json({ ok: false, error: 'internal' });
   });
 
   app.locals.keys = keys;
+  app.locals.content = content;
   app.locals.db = db;
   return app;
 }

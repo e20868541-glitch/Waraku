@@ -240,6 +240,109 @@ test('supabase adapter calls the waraku_q RPC with the server secret', async () 
 
 test('every SQLite statement exists in the Supabase gateway', () => {
   const fs = require('node:fs');
-  const sql = fs.readdirSync('supabase/migrations').map((f) => fs.readFileSync(`supabase/migrations/${f}`, 'utf8')).join('\n');
+  const sql = fs.readFileSync('supabase/migrations/' + fs.readdirSync('supabase/migrations').sort().pop(), 'utf8');
   for (const name of Object.keys(SQLITE_STATEMENTS)) assert.ok(sql.includes(`when '${name}'`), `missing ${name} in gateway`);
+});
+
+// ── scripts, content, settings ─────────────────────────────────────────
+async function adminLogin(t) {
+  t.clearCookie();
+  const r = await t.req('/api/admin/login', { method: 'POST', body: { password: 'pw' } });
+  assert.equal(r.data.ok, true);
+}
+
+const scriptReq = async (t, key, hwid, place) => {
+  const r = await t.req(`/api/v1/script?key=${key}&hwid=${hwid}&place=${place}`, { raw: true });
+  return { status: r.status, text: await r.text(), cache: r.headers.get('cache-control') };
+};
+
+test('scripts are only served to a valid key, watermarked and logged', async () => {
+  const t = await boot();
+  try {
+    const { key } = await runFlow(t);
+    await adminLogin(t);
+    const big = '-- big\n' + 'print("x")\n'.repeat(12000); // ~130 KB, above the public 8 KB body limit
+    const g = await t.req('/api/admin/games', { method: 'POST', body: { name: 'Test Game', placeIds: '123, 456 abc', status: 'working', features: 'Auto farm\nESP', script: big } });
+    assert.equal(g.data.ok, true);
+    await t.req('/api/admin/games', { method: 'POST', body: { name: 'Hidden', placeIds: '789', status: 'hidden', script: 'print(1)' } });
+
+    // public listing never contains code or place ids
+    const site = (await t.req('/api/v1/site')).data;
+    assert.deepEqual(site.games.map((x) => x.name), ['Test Game']);
+    assert.deepEqual(site.games[0].features, ['Auto farm', 'ESP']);
+    assert.equal(JSON.stringify(site).includes('print('), false);
+
+    let s = await scriptReq(t, key, HWID, '456');
+    assert.equal(s.status, 200);
+    assert.match(s.text, /^--WARAKU:OK\n/);
+    assert.match(s.text, /local __WARAKU_LICENSE = "[0-9a-f]{12}"/);
+    assert.ok(s.text.endsWith(big));
+    assert.equal(s.cache, 'no-store');
+    const fp = s.text.match(/__WARAKU_LICENSE = "([0-9a-f]+)"/)[1];
+
+    s = await scriptReq(t, key, HWID, '999');
+    assert.match(s.text, /^--WARAKU:ERR This game is not supported yet/);
+    s = await scriptReq(t, key, HWID, '789');
+    assert.match(s.text, /not supported/);
+    s = await scriptReq(t, key, 'OTHER-DEVICE-0001', '456');
+    assert.match(s.text, /^--WARAKU:ERR Key is bound to another device/);
+    s = await scriptReq(t, 'WARAKU-FAKE-FAKE-FAKE-FAKE', HWID, '456');
+    assert.equal(s.status, 403);
+    assert.equal(s.text.includes('print('), false);
+
+    // leak tracing: the watermark finds the key
+    const loads = (await t.req('/api/admin/loads?search=' + fp)).data.loads;
+    assert.equal(loads.length, 1);
+    assert.equal(loads[0].key, key);
+    assert.equal(loads[0].gameName, 'Test Game');
+
+    // universal fallback and "updating" status
+    await t.req('/api/admin/games', { method: 'POST', body: { name: 'Universal', placeIds: '*', script: 'print("u")' } });
+    assert.match((await scriptReq(t, key, HWID, '999')).text, /print\("u"\)$/);
+    const id = (await t.req('/api/admin/games')).data.games.find((x) => x.name === 'Test Game').id;
+    await t.req(`/api/admin/games/${id}`, { method: 'PUT', body: { name: 'Test Game', placeIds: '123,456', status: 'updating', features: '' } });
+    assert.match((await scriptReq(t, key, HWID, '456')).text, /^--WARAKU:ERR Test Game is being updated/);
+    // editing without sending a script keeps the code and version
+    const full = (await t.req(`/api/admin/games/${id}`)).data.game;
+    assert.equal(full.script, big);
+    assert.equal(full.version, 1);
+  } finally {
+    t.close();
+  }
+});
+
+test('admin settings drive the site and the key flow', async () => {
+  const t = await boot();
+  try {
+    assert.equal((await t.req('/api/admin/settings')).status, 401);
+    await adminLogin(t);
+    const bad = await t.req('/api/admin/settings', { method: 'PUT', body: { discord_url: 'javascript:alert(1)' } });
+    assert.equal(bad.status, 400);
+    await t.req('/api/admin/settings', { method: 'PUT', body: {
+      discord_url: 'https://discord.gg/abc', announcement: 'Hello', executors: 'Wave | Windows | full\nXeno | Windows | partial',
+      checkpoints: '2', key_hours: '12', keys_enabled: '1',
+    } });
+    const site = (await t.req('/api/v1/site')).data;
+    assert.equal(site.discord, 'https://discord.gg/abc');
+    assert.equal(site.announcement, 'Hello');
+    assert.deepEqual(site.executors[1], { name: 'Xeno', platform: 'Windows', status: 'partial' });
+    assert.equal(site.checkpoints, 2);
+    assert.match((await t.req('/loader.lua', { raw: true }).then((r) => r.text())), /https:\/\/discord\.gg\/abc/);
+
+    await t.req('/api/admin/changelog', { method: 'POST', body: { version: '1.0', date: '2026-11-30', changes: 'First\nSecond' } });
+    assert.deepEqual((await t.req('/api/v1/site')).data.changelog[0].changes, ['First', 'Second']);
+
+    t.clearCookie();
+    const state = await runFlow(t, 2); // two checkpoints now required
+    const v = await t.req(`/api/v1/key/validate?key=${state.key}&hwid=${HWID}`);
+    assert.equal(v.data.remainingSeconds, 12 * 3600);
+
+    await adminLogin(t);
+    await t.req('/api/admin/settings', { method: 'PUT', body: { keys_enabled: '0' } });
+    t.clearCookie();
+    const s = await t.req('/api/flow/start', { method: 'POST', body: { hwid: 'NEW-DEVICE-00001' } });
+    assert.equal(s.data.error, 'keys_paused');
+  } finally {
+    t.close();
+  }
 });

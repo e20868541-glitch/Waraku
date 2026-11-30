@@ -3,7 +3,7 @@
   "regions": ["fra1"],
   "outputDirectory": "public",
   "functions": {
-    "api/index.js": { "includeFiles": "{public,lua,data}/**", "maxDuration": 15 }
+    "api/index.js": { "includeFiles": "{public,lua}/**", "maxDuration": 15 }
   },
   "rewrites": [{ "source": "/(.*)", "destination": "/api" }],
   "crons": [{ "path": "/api/cron/cleanup", "schedule": "17 4 * * *" }],

@@ -40,11 +40,12 @@
   </header>
 
   <main>
+    <div class="announce" id="announce" role="status" hidden><div class="wrap"><p id="announce-text"></p></div></div>
     <section class="hero">
       <div class="wrap">
         <div class="hero-copy">
           <h1 data-i18n="hero.title">Скрипты для Roblox без лишнего шума</h1>
-          <p class="lead" data-i18n="hero.lead">Waraku Hub — один лоадер для десятков игр.</p>
+          <p class="lead" data-i18n="hero.lead">Waraku Hub — один лоадер для скриптов Roblox.</p>
           <div class="loadstring">
             <code id="loadstring">loadstring(game:HttpGet("/loader.lua"))()</code>
             <button id="copy-loader" type="button" data-i18n="hero.copy">Копировать</button>
@@ -101,6 +102,7 @@
           <p class="lead" data-i18n="games.lead"></p>
         </div>
         <ul class="games" id="games-list"></ul>
+        <p class="empty" id="games-empty" hidden data-i18n="games.empty">Список игр скоро появится. Следите за новостями в Discord.</p>
       </div>
     </section>
 
@@ -112,13 +114,11 @@
           <div><h3 data-i18n="feat.2.t"></h3><p data-i18n="feat.2.d"></p></div>
           <div><h3 data-i18n="feat.3.t"></h3><p data-i18n="feat.3.d"></p></div>
           <div><h3 data-i18n="feat.4.t"></h3><p data-i18n="feat.4.d"></p></div>
-          <div><h3 data-i18n="feat.5.t"></h3><p data-i18n="feat.5.d"></p></div>
-          <div><h3 data-i18n="feat.6.t"></h3><p data-i18n="feat.6.d"></p></div>
         </div>
       </div>
     </section>
 
-    <section class="section" id="executors">
+    <section class="section" id="executors" hidden>
       <div class="wrap split">
         <div class="section-head">
           <h2 data-i18n="exec.title">Экзекуторы</h2>
@@ -126,19 +126,12 @@
         </div>
         <table class="exec">
           <thead><tr><th data-i18n="exec.name">Экзекутор</th><th data-i18n="exec.platform">Платформа</th><th data-i18n="exec.status">Статус</th></tr></thead>
-          <tbody>
-            <tr><td>Wave</td><td>Windows</td><td><span class="status" data-i18n="exec.full"></span></td></tr>
-            <tr><td>Swift</td><td>Windows</td><td><span class="status" data-i18n="exec.full"></span></td></tr>
-            <tr><td>Velocity</td><td>Windows</td><td><span class="status" data-i18n="exec.full"></span></td></tr>
-            <tr><td>Delta</td><td>Android, iOS</td><td><span class="status" data-i18n="exec.full"></span></td></tr>
-            <tr><td>Codex</td><td>Android</td><td><span class="status" data-i18n="exec.full"></span></td></tr>
-            <tr><td>Xeno</td><td>Windows</td><td><span class="status updating" data-i18n="exec.partial"></span></td></tr>
-          </tbody>
+          <tbody id="exec-body"></tbody>
         </table>
       </div>
     </section>
 
-    <section class="section" id="changelog">
+    <section class="section" id="changelog" hidden>
       <div class="wrap split">
         <div class="section-head"><h2 data-i18n="log.title">Обновления</h2></div>
         <ol class="log" id="changelog-list"></ol>

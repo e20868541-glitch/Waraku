@@ -7,11 +7,12 @@
       2. Try the saved key (WarakuHub/key.txt) against /api/v1/key/validate.
       3. Otherwise show the key window: "Copy link" puts
          {{PUBLIC_URL}}/getkey?hwid=<HWID> on the clipboard.
-      4. A valid key loads the hub.
+      4. A valid key loads the script for this game from
+         /api/v1/script (key + HWID + PlaceId). Scripts never sit at a
+         public URL, and every served copy carries a license tag.
 ]]
 
 local API        = "{{PUBLIC_URL}}"
-local SCRIPT_URL = "{{SCRIPT_URL}}"
 local DISCORD    = "{{DISCORD_URL}}"
 local KEY_FILE   = "WarakuHub/key.txt"
 
@@ -71,11 +72,23 @@ local function loadSavedKey()
     return ok and k or nil
 end
 
-local function launchHub(info)
-    getgenv().WarakuHub = { key = info and info.key, expiresAt = info and info.expiresAt }
-    if SCRIPT_URL ~= "" then
-        loadstring(game:HttpGet(SCRIPT_URL))()
-    end
+local function notify(text)
+    pcall(function()
+        game:GetService("StarterGui"):SetCore("SendNotification", { Title = "Waraku Hub", Text = text, Duration = 8 })
+    end)
+    warn("[Waraku Hub] " .. text)
+end
+
+local function launchHub(key, info)
+    getgenv().WarakuHub = { key = key, expiresAt = info and info.expiresAt }
+    local url = API .. "/api/v1/script?key=" .. urlEncode(key) .. "&hwid=" .. urlEncode(getHwid()) .. "&place=" .. tostring(game.PlaceId)
+    local body = httpGet(url)
+    if type(body) ~= "string" then return notify("Can't reach the script server.") end
+    local status, rest = body:match("^%-%-WARAKU:(%u+)%s?([^\n]*)")
+    if status ~= "OK" then return notify(rest ~= "" and rest or "Script is not available.") end
+    local fn, err = loadstring(body)
+    if not fn then return notify("Script failed to compile: " .. tostring(err)) end
+    task.spawn(fn)
 end
 
 local HWID = getHwid()
@@ -85,7 +98,7 @@ local LINK = API .. "/getkey?hwid=" .. urlEncode(HWID)
 local saved = loadSavedKey()
 if saved and saved ~= "" then
     local ok, _, data = validate(saved, HWID)
-    if ok then return launchHub({ key = saved, expiresAt = data.expiresAt }) end
+    if ok then return launchHub(saved, data) end
 end
 
 -- ── key window ────────────────────────────────────────────────────────
@@ -212,7 +225,7 @@ checkBtn.MouseButton1Click:Connect(function()
         TweenService:Create(win, TweenInfo.new(0.25), { BackgroundTransparency = 1 }):Play()
         task.wait(0.3)
         gui:Destroy()
-        launchHub({ key = key, expiresAt = data.expiresAt })
+        launchHub(key, data)
     else
         setStatus(msg or "Key is not valid.", true)
     end

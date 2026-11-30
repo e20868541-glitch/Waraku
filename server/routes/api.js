@@ -17,24 +17,18 @@ const MESSAGES = {
 };
 
 /** Public API consumed by the Lua loader and the landing page. */
-function apiRouter({ cfg, keys, rootDir, now = () => Date.now() }) {
+function apiRouter({ cfg, keys, content, rootDir, now = () => Date.now() }) {
   const r = express.Router();
-  r.use(express.json({ limit: '8kb' }));
 
-  const gamesPath = path.join(rootDir, 'data', 'games.json');
-  const changelogPath = path.join(rootDir, 'data', 'changelog.json');
-  const readJson = (p) => {
-    try {
-      return JSON.parse(fs.readFileSync(p, 'utf8'));
-    } catch {
-      return [];
-    }
+  const loadstring = `loadstring(game:HttpGet("${cfg.publicUrl}/loader.lua"))()`;
+
+  const readKeyHwid = (req) => {
+    const src = req.method === 'GET' ? req.query : req.body || {};
+    return { key: String(src.key || '').trim().toUpperCase().slice(0, 64), hwid: String(src.hwid || '').trim(), src };
   };
 
   const validate = wrap(async (req, res) => {
-    const src = req.method === 'GET' ? req.query : req.body || {};
-    const key = String(src.key || '').trim();
-    const hwid = String(src.hwid || '').trim();
+    const { key, hwid } = readKeyHwid(req);
     if (!key || !isValidHwid(hwid)) {
       return res.status(400).json({ ok: false, valid: false, status: 'bad_request', message: 'key and hwid are required' });
     }
@@ -45,13 +39,69 @@ function apiRouter({ cfg, keys, rootDir, now = () => Date.now() }) {
       out.expiresAt = row.expires_at == null ? null : Number(row.expires_at);
       out.remainingSeconds = row.expires_at == null ? null : Math.max(0, Math.floor((Number(row.expires_at) - now()) / 1000));
     }
+    res.setHeader('Cache-Control', 'no-store');
     res.json(out);
   });
 
+  /**
+   * The only way a script leaves the server. Needs a valid key bound to this
+   * HWID. Every copy is watermarked with a fingerprint of the key and logged,
+   * so a leaked dump can be traced back to the key and revoked.
+   * Response is Lua text; the first line tells the loader what happened.
+   */
+  const script = wrap(async (req, res) => {
+    const { key, hwid, src } = readKeyHwid(req);
+    const placeId = /^\d{1,20}$/.test(String(src.place || '')) ? String(src.place) : '';
+    res.setHeader('Cache-Control', 'no-store');
+    res.type('text/plain');
+    const deny = async (status, message, extra = {}) => {
+      await content.logLoad({ key, hwid, placeId, ok: false, reason: message, ipHash: req.ipHash, ...extra });
+      res.status(status).send(`--WARAKU:ERR ${message}\n`);
+    };
+
+    if (!key || !isValidHwid(hwid)) return deny(400, 'Key and device are required');
+    const v = await keys.validate(key, hwid);
+    if (v.status !== 'valid') return deny(403, MESSAGES[v.status] || 'Key is not valid');
+
+    const game = await content.scriptForPlace(placeId);
+    if (!game) return deny(404, 'This game is not supported yet');
+    if (game.status === 'updating') return deny(503, `${game.name} is being updated, try again later`, { gameId: game.id });
+    if (!game.script.trim()) return deny(503, `${game.name} has no script yet`, { gameId: game.id });
+
+    const fp = content.fingerprint(key);
+    await content.logLoad({ key, hwid, fp, gameId: game.id, placeId, ok: true, ipHash: req.ipHash });
+    res.send(
+      `--WARAKU:OK\n` +
+      `-- Waraku Hub | ${game.name} v${game.version} | license ${fp}\n` +
+      `-- Every copy carries the license tag of the key that loaded it.\n` +
+      `local __WARAKU_LICENSE = "${fp}"\n` +
+      game.script,
+    );
+  });
+
+  const site = async () => {
+    const [s, games, changelog] = await Promise.all([content.settings(), content.publicGames(), content.changelog()]);
+    return {
+      name: 'Waraku Hub',
+      loadstring,
+      discord: s.discordUrl,
+      announcement: s.announcement,
+      executors: s.executors,
+      keyDurationHours: s.keyHours,
+      checkpoints: s.checkpoints,
+      keysEnabled: s.keysEnabled,
+      games,
+      changelog,
+    };
+  };
+
   const v1 = express.Router();
+  v1.use(express.json({ limit: '8kb' }));
   v1.use(rateLimit({ windowMs: 60_000, max: 60, name: 'api' }));
   v1.get('/key/validate', validate);
   v1.post('/key/validate', validate);
+  v1.get('/script', rateLimit({ windowMs: 60_000, max: 15, name: 'script' }), script);
+  v1.post('/script', rateLimit({ windowMs: 60_000, max: 15, name: 'script' }), script);
 
   v1.get('/key/link', (req, res) => {
     const hwid = String(req.query.hwid || '').trim();
@@ -59,17 +109,16 @@ function apiRouter({ cfg, keys, rootDir, now = () => Date.now() }) {
     res.json({ ok: true, url: `${cfg.publicUrl}/getkey?hwid=${encodeURIComponent(hwid)}` });
   });
 
-  v1.get('/info', (req, res) => {
-    res.json({
-      ok: true,
-      name: 'Waraku Hub',
-      keyDurationHours: cfg.keyDurationHours,
-      checkpoints: cfg.checkpoints,
-      discord: cfg.discordUrl,
-      scriptUrl: cfg.scriptUrl,
-      loadstring: `loadstring(game:HttpGet("${cfg.publicUrl}/loader.lua"))()`,
-    });
-  });
+  // Everything the landing page shows, in one request.
+  v1.get('/site', wrap(async (req, res) => {
+    res.setHeader('Cache-Control', 'public, max-age=0, s-maxage=10');
+    res.json({ ok: true, ...(await site()) });
+  }));
+
+  v1.get('/info', wrap(async (req, res) => {
+    const s = await site();
+    res.json({ ok: true, name: s.name, loadstring, discord: s.discord, keyDurationHours: s.keyDurationHours, checkpoints: s.checkpoints });
+  }));
 
   v1.get('/stats', wrap(async (req, res) => {
     const s = await keys.stats();
@@ -77,19 +126,19 @@ function apiRouter({ cfg, keys, rootDir, now = () => Date.now() }) {
     res.json({ ok: true, activeKeys: s.activeKeys, issued24h: s.issued24h, validations24h: s.validations24h });
   }));
 
-  v1.get('/games', (req, res) => res.json({ ok: true, games: readJson(gamesPath) }));
-  v1.get('/changelog', (req, res) => res.json({ ok: true, entries: readJson(changelogPath) }));
+  v1.get('/games', wrap(async (req, res) => res.json({ ok: true, games: await content.publicGames() })));
+  v1.get('/changelog', wrap(async (req, res) => res.json({ ok: true, entries: await content.changelog() })));
 
   r.use('/api/v1', v1);
 
-  // Loader with this site's URL baked in.
-  r.get('/loader.lua', (req, res) => {
-    const src = fs.readFileSync(path.join(rootDir, 'lua', 'loader.lua'), 'utf8')
-      .replaceAll('{{PUBLIC_URL}}', cfg.publicUrl)
-      .replaceAll('{{SCRIPT_URL}}', cfg.scriptUrl)
-      .replaceAll('{{DISCORD_URL}}', cfg.discordUrl);
-    res.type('text/plain').send(src);
-  });
+  // Loader with this site's URL baked in. Holds no secrets: scripts come from /api/v1/script.
+  const loaderSrc = fs.readFileSync(path.join(rootDir, 'lua', 'loader.lua'), 'utf8');
+  r.get('/loader.lua', wrap(async (req, res) => {
+    const s = await content.settings();
+    res.type('text/plain');
+    res.setHeader('Cache-Control', 'public, max-age=0, s-maxage=60');
+    res.send(loaderSrc.replaceAll('{{PUBLIC_URL}}', cfg.publicUrl).replaceAll('{{DISCORD_URL}}', s.discordUrl));
+  }));
 
   return r;
 }

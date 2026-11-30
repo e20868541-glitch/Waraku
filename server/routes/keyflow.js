@@ -20,13 +20,12 @@ function maskHwid(h) {
  *   stage 1..N         → Linkvertise checkpoints
  *   stage N+1 (done)   → key issued, bound to HWID for KEY_DURATION_HOURS
  */
-function keyflowRouter({ db, cfg, keys, fetchImpl, now = () => Date.now() }) {
+function keyflowRouter({ db, cfg, keys, content, fetchImpl, now = () => Date.now() }) {
   const r = express.Router();
   const api = express.Router();
   api.use(express.json({ limit: '8kb' }));
   api.use(rateLimit({ windowMs: 60_000, max: 40, name: 'flow' }));
 
-  const total = cfg.checkpoints;
   const getFlow = async (id) => (await db.q('flow_get', [id]))[0] || null;
 
   async function readFlow(req) {
@@ -47,6 +46,7 @@ function keyflowRouter({ db, cfg, keys, fetchImpl, now = () => Date.now() }) {
   }
 
   async function stateOf(flow) {
+    const { checkpoints: total } = await content.settings();
     const base = { ok: true, total, hwid: maskHwid(flow.hwid), siteKey: cfg.turnstileSiteKey };
     if (flow.key) {
       const k = await keys.get(flow.key);
@@ -61,6 +61,8 @@ function keyflowRouter({ db, cfg, keys, fetchImpl, now = () => Date.now() }) {
     const hwid = String(req.body?.hwid || '').trim();
     if (!isValidHwid(hwid)) return res.status(400).json({ ok: false, error: 'bad_hwid' });
     if (await keys.isBlacklisted(hwid)) return res.status(403).json({ ok: false, error: 'blacklisted' });
+    const st = await content.settings();
+    const total = st.checkpoints;
 
     const existing = await keys.findActiveFreeKey(hwid);
     if (existing) {
@@ -69,7 +71,8 @@ function keyflowRouter({ db, cfg, keys, fetchImpl, now = () => Date.now() }) {
 
     let flow = await readFlow(req);
     if (!flow || flow.hwid !== hwid || flow.key) {
-      if ((await keys.ipQuotaLeft(req.ipHash)) <= 0) return res.status(429).json({ ok: false, error: 'quota' });
+      if (!st.keysEnabled) return res.status(503).json({ ok: false, error: 'keys_paused' });
+      if ((await keys.ipQuotaLeft(req.ipHash, st.maxKeysPerIp)) <= 0) return res.status(429).json({ ok: false, error: 'quota' });
       const id = randomToken(24);
       await db.q('flow_insert', [id, hwid, req.ipHash, now()]);
       setFlowCookie(res, id);
@@ -100,6 +103,7 @@ function keyflowRouter({ db, cfg, keys, fetchImpl, now = () => Date.now() }) {
   api.post('/checkpoint', wrap(async (req, res) => {
     const flow = await readFlow(req);
     if (!flow) return res.status(404).json({ ok: false, error: 'no_flow' });
+    const { checkpoints: total } = await content.settings();
     if (flow.stage < 1 || flow.stage > total || flow.key) return res.status(409).json({ ok: false, error: 'wrong_stage' });
     await db.q('flow_start_cp', [now(), flow.id]);
     res.json({ ok: true, url: linkvertiseUrl(cfg, flow.stage, flow.cp_token) });
@@ -113,6 +117,8 @@ function keyflowRouter({ db, cfg, keys, fetchImpl, now = () => Date.now() }) {
     const flow = await readFlow(req);
     if (!flow) return fail('session_expired');
     if (flow.key) return res.redirect(302, '/getkey');
+    const st = await content.settings();
+    const total = st.checkpoints;
     if (flow.stage < 1 || flow.stage > total || !flow.cp_started_at) return fail('bypass');
 
     // Dynamic/dev links carry a one-time token; static links can't, the cookie suffices.
@@ -135,8 +141,9 @@ function keyflowRouter({ db, cfg, keys, fetchImpl, now = () => Date.now() }) {
       await db.q('flow_advance', [flow.stage + 1, randomToken(18), flow.id]);
       return res.redirect(302, '/getkey');
     }
-    if ((await keys.ipQuotaLeft(flow.ip_hash)) <= 0) return fail('quota');
-    const k = await keys.issueFreeKey(flow.hwid, flow.ip_hash);
+    if (!st.keysEnabled) return fail('keys_paused');
+    if ((await keys.ipQuotaLeft(flow.ip_hash, st.maxKeysPerIp)) <= 0) return fail('quota');
+    const k = await keys.issueFreeKey(flow.hwid, flow.ip_hash, st.keyHours);
     await db.q('flow_finish', [total + 1, k.key, flow.id]);
     res.redirect(302, '/getkey');
   }));

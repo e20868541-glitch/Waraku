@@ -63,15 +63,15 @@ function createKeyStore(db, cfg, now = () => Date.now()) {
       return one('key_active_free', [hwid, now()]);
     },
 
-    async ipQuotaLeft(ipHash) {
+    async ipQuotaLeft(ipHash, max = cfg.maxKeysPerIpPerDay) {
       const { n } = await one('key_count_ip', [ipHash, now() - DAY]);
-      return Math.max(0, cfg.maxKeysPerIpPerDay - Number(n));
+      return Math.max(0, max - Number(n));
     },
 
     /** Free key from the Turnstile + Linkvertise flow: bound to the HWID immediately. */
-    async issueFreeKey(hwid, ipHash) {
+    async issueFreeKey(hwid, ipHash, hours = cfg.keyDurationHours) {
       const t = now();
-      const duration = cfg.keyDurationHours * HOUR;
+      const duration = hours * HOUR;
       const key = await uniqueKey();
       await db.q('key_insert', [key, 'free', hwid, null, t, duration, t, t + duration, ipHash]);
       await track('key_issued');
@@ -165,6 +165,8 @@ function createKeyStore(db, cfg, now = () => Date.now()) {
         blacklisted: n('blacklisted'),
         issued24h: n('issued'),
         validations24h: n('validations'),
+        loads24h: n('loads'),
+        games: n('games'),
         funnel24h: { started: n('started'), captcha: n('captcha'), checkpoint: n('checkpoint'), issued: n('issued') },
         hourly,
       };
@@ -174,6 +176,7 @@ function createKeyStore(db, cfg, now = () => Date.now()) {
     async cleanup() {
       await db.q('purge_keys', [now() - 7 * DAY]);
       await db.q('purge_events', [now() - 30 * DAY]);
+      await db.q('purge_loads', [now() - 30 * DAY]);
     },
   };
 }

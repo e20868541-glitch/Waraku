@@ -55,8 +55,8 @@ function loadConfig(env = process.env) {
     linkvertiseApiToken: (env.LINKVERTISE_API_TOKEN || '').trim(),
     linkvertiseMinSeconds: int(env.LINKVERTISE_MIN_SECONDS, 12, 0, 600),
 
-    discordUrl: env.DISCORD_URL || 'https://discord.gg/',
-    scriptUrl: env.SCRIPT_URL || '',
+    // Defaults only; the admin panel overrides these from the database.
+    discordUrl: env.DISCORD_URL || '',
   };
 
   // No Linkvertise configured → local simulated checkpoint (dev only).

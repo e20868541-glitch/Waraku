@@ -1,5 +1,0 @@
-[
-  { "version": "2.4.0", "date": "2026-11-27", "changes": ["New key system: Turnstile + Linkvertise, 24 hour keys", "Keys are bound to one device", "Grow a Garden: seed shop watcher"] },
-  { "version": "2.3.2", "date": "2026-11-12", "changes": ["Blox Fruits: fixed auto raid after update", "Faster loader start"] },
-  { "version": "2.3.0", "date": "2026-10-30", "changes": ["Fisch support", "Settings now save per game"] }
-]

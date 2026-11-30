@@ -29,6 +29,17 @@ CREATE INDEX IF NOT EXISTS idx_flows_created ON flows(created_at);
 CREATE TABLE IF NOT EXISTS blacklist (hwid TEXT PRIMARY KEY, reason TEXT, created_at INTEGER NOT NULL);
 CREATE TABLE IF NOT EXISTS events (id INTEGER PRIMARY KEY AUTOINCREMENT, type TEXT NOT NULL, created_at INTEGER NOT NULL);
 CREATE INDEX IF NOT EXISTS idx_events ON events(type, created_at);
+CREATE TABLE IF NOT EXISTS games (
+  id INTEGER PRIMARY KEY AUTOINCREMENT, name TEXT NOT NULL, place_ids TEXT NOT NULL DEFAULT '',
+  status TEXT NOT NULL DEFAULT 'working', features TEXT NOT NULL DEFAULT '', script TEXT NOT NULL DEFAULT '',
+  version INTEGER NOT NULL DEFAULT 1, sort INTEGER NOT NULL DEFAULT 0, updated_at INTEGER NOT NULL);
+CREATE TABLE IF NOT EXISTS changelog (
+  id INTEGER PRIMARY KEY AUTOINCREMENT, version TEXT NOT NULL, date TEXT NOT NULL, changes TEXT NOT NULL, created_at INTEGER NOT NULL);
+CREATE TABLE IF NOT EXISTS site_settings (name TEXT PRIMARY KEY, value TEXT NOT NULL, updated_at INTEGER NOT NULL);
+CREATE TABLE IF NOT EXISTS loads (
+  id INTEGER PRIMARY KEY AUTOINCREMENT, key TEXT, hwid TEXT, fp TEXT, game_id INTEGER, place_id TEXT,
+  ok INTEGER NOT NULL, reason TEXT, ip_hash TEXT, created_at INTEGER NOT NULL);
+CREATE INDEX IF NOT EXISTS idx_loads_created ON loads(created_at);
 `;
 
 const LIST_WHERE = `
@@ -70,7 +81,9 @@ const SQLITE_STATEMENTS = {
     (SELECT COUNT(*) FROM events WHERE type = 'validate_ok' AND created_at > ?2) AS validations,
     (SELECT COUNT(*) FROM events WHERE type = 'flow_start' AND created_at > ?2) AS started,
     (SELECT COUNT(*) FROM events WHERE type = 'captcha_pass' AND created_at > ?2) AS captcha,
-    (SELECT COUNT(*) FROM events WHERE type = 'checkpoint_pass' AND created_at > ?2) AS checkpoint`,
+    (SELECT COUNT(*) FROM events WHERE type = 'checkpoint_pass' AND created_at > ?2) AS checkpoint,
+    (SELECT COUNT(*) FROM loads WHERE ok = 1 AND created_at > ?2) AS loads,
+    (SELECT COUNT(*) FROM games) AS games`,
   hourly: `SELECT (?1 - created_at) / 3600000 AS h, COUNT(*) AS n FROM events
            WHERE type = 'key_issued' AND created_at > ?2 GROUP BY h`,
   flow_get: 'SELECT * FROM flows WHERE id = ?',
@@ -79,6 +92,32 @@ const SQLITE_STATEMENTS = {
   flow_start_cp: 'UPDATE flows SET cp_started_at = ? WHERE id = ?',
   flow_finish: 'UPDATE flows SET stage = ?, key = ?, cp_token = NULL WHERE id = ?',
   flow_purge: 'DELETE FROM flows WHERE created_at < ?',
+  games_public: `SELECT id, name, status, features, sort FROM games WHERE status != 'hidden' ORDER BY sort, lower(name)`,
+  games_admin: `SELECT id, name, place_ids, status, features, sort, version, updated_at, length(script) AS script_size
+                FROM games ORDER BY sort, lower(name)`,
+  game_get: 'SELECT * FROM games WHERE id = ?',
+  game_insert: `INSERT INTO games (name, place_ids, status, features, script, sort, updated_at)
+                VALUES (?, ?, ?, ?, ?, ?, ?) RETURNING id`,
+  game_update: `UPDATE games SET name = ?2, place_ids = ?3, status = ?4, features = ?5, sort = ?6, updated_at = ?7
+                WHERE id = ?1 RETURNING id`,
+  game_set_script: 'UPDATE games SET script = ?2, version = version + 1, updated_at = ?3 WHERE id = ?1 RETURNING id, version',
+  game_delete: 'DELETE FROM games WHERE id = ? RETURNING id',
+  game_for_place: `SELECT id, name, status, version, script FROM games
+                   WHERE status != 'hidden'
+                     AND (place_ids = '*' OR (',' || replace(place_ids, ' ', '') || ',') LIKE ('%,' || ?1 || ',%'))
+                   ORDER BY (place_ids = '*'), sort LIMIT 1`,
+  changelog_list: 'SELECT id, version, date, changes FROM changelog ORDER BY date DESC, created_at DESC LIMIT 50',
+  changelog_insert: 'INSERT INTO changelog (version, date, changes, created_at) VALUES (?, ?, ?, ?)',
+  changelog_delete: 'DELETE FROM changelog WHERE id = ? RETURNING id',
+  settings_all: 'SELECT name, value FROM site_settings',
+  setting_set: 'INSERT OR REPLACE INTO site_settings (name, value, updated_at) VALUES (?, ?, ?)',
+  load_add: `INSERT INTO loads (key, hwid, fp, game_id, place_id, ok, reason, ip_hash, created_at)
+             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+  loads_list: `SELECT l.id, l.key, l.hwid, l.fp, l.game_id, g.name AS game_name, l.place_id, l.ok, l.reason, l.created_at
+               FROM loads l LEFT JOIN games g ON g.id = l.game_id
+               WHERE (?1 IS NULL OR l.key LIKE ?1 OR l.hwid LIKE ?1 OR l.fp LIKE ?1)
+               ORDER BY l.created_at DESC LIMIT ?2`,
+  purge_loads: 'DELETE FROM loads WHERE created_at < ?',
 };
 
 function sqliteAdapter(dbPath) {

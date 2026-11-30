@@ -8,9 +8,10 @@ const { wrap } = require('../lib/wrap');
 const ADMIN_COOKIE = 'wk_admin';
 const ADMIN_TTL_SEC = 12 * 3600;
 
-function adminRouter({ cfg, keys, now = () => Date.now() }) {
+function adminRouter({ cfg, keys, content, now = () => Date.now() }) {
   const r = express.Router();
-  r.use(express.json({ limit: '16kb' }));
+  // Large enough for a big obfuscated script (Vercel caps request bodies at 4.5 MB).
+  r.use(express.json({ limit: '4mb' }));
 
   const secure = cfg.publicUrl.startsWith('https://');
 
@@ -55,15 +56,61 @@ function adminRouter({ cfg, keys, now = () => Date.now() }) {
       ok: true,
       publicUrl: cfg.publicUrl,
       keyPrefix: cfg.keyPrefix,
-      keyDurationHours: cfg.keyDurationHours,
-      maxKeysPerIpPerDay: cfg.maxKeysPerIpPerDay,
-      checkpoints: cfg.checkpoints,
-      turnstile: cfg.turnstileTestMode ? 'test keys' : 'configured',
-      linkvertise: cfg.linkvertiseDevMode ? 'dev simulation' : cfg.linkvertiseUserId ? 'dynamic links' : 'static links',
+      turnstile: cfg.turnstileTestMode ? 'test' : 'on',
+      linkvertise: cfg.linkvertiseDevMode ? 'test' : cfg.linkvertiseUserId ? 'dynamic' : 'static',
       antiBypass: cfg.linkvertiseApiToken ? 'on' : 'off',
       linkvertiseMinSeconds: cfg.linkvertiseMinSeconds,
+      database: cfg.supabaseUrl ? 'supabase' : 'sqlite',
     });
   });
+
+  // ── site settings ──────────────────────────────────────────────────
+  r.get('/settings', wrap(async (req, res) => {
+    const s = await content.settings();
+    res.json({ ok: true, settings: {
+      discord_url: s.discordUrl, announcement: s.announcement, executors: s.executorsText,
+      key_hours: s.keyHours, checkpoints: s.checkpoints, max_keys_per_ip: s.maxKeysPerIp, keys_enabled: s.keysEnabled ? '1' : '0',
+    } });
+  }));
+  r.put('/settings', wrap(async (req, res) => {
+    await content.saveSettings(req.body || {});
+    res.json({ ok: true });
+  }));
+
+  // ── games & scripts ────────────────────────────────────────────────
+  r.get('/games', wrap(async (req, res) => res.json({ ok: true, games: await content.adminGames() })));
+  r.get('/games/:id', wrap(async (req, res) => {
+    const g = await content.getGame(req.params.id);
+    if (!g) return res.status(404).json({ ok: false, error: 'not_found' });
+    res.setHeader('Cache-Control', 'no-store');
+    res.json({ ok: true, game: g });
+  }));
+  r.post('/games', wrap(async (req, res) => res.json({ ok: true, id: await content.createGame(req.body || {}) })));
+  r.put('/games/:id', wrap(async (req, res) => {
+    const ok = await content.updateGame(req.params.id, req.body || {});
+    res.status(ok ? 200 : 404).json({ ok });
+  }));
+  r.delete('/games/:id', wrap(async (req, res) => {
+    const ok = await content.deleteGame(req.params.id);
+    res.status(ok ? 200 : 404).json({ ok });
+  }));
+
+  // ── changelog ──────────────────────────────────────────────────────
+  r.get('/changelog', wrap(async (req, res) => res.json({ ok: true, entries: await content.changelog() })));
+  r.post('/changelog', wrap(async (req, res) => {
+    await content.addChangelog(req.body || {});
+    res.json({ ok: true });
+  }));
+  r.delete('/changelog/:id', wrap(async (req, res) => {
+    const ok = await content.deleteChangelog(req.params.id);
+    res.status(ok ? 200 : 404).json({ ok });
+  }));
+
+  // ── script load log (leak tracing) ─────────────────────────────────
+  r.get('/loads', wrap(async (req, res) => {
+    const search = String(req.query.search || '').trim().slice(0, 64);
+    res.json({ ok: true, loads: await content.loads(search, 200) });
+  }));
 
   r.get('/keys', wrap(async (req, res) => {
     const limit = Math.min(200, Math.max(1, Number(req.query.limit) || 50));

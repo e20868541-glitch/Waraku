@@ -15,54 +15,119 @@
   <link rel="stylesheet" href="/assets/css/admin.css">
   <script src="/assets/js/admin.js" defer></script>
 </head>
-<body>
-  <header class="site-head scrolled">
-    <div class="wrap">
-      <a class="brand" href="/"><span class="brand-mark" aria-hidden="true">和楽</span>Waraku Hub</a>
-      <span class="muted">Админ-панель</span>
-      <button class="btn btn-sm" id="logout" type="button" hidden style="margin-left:auto">Выйти</button>
-    </div>
-  </header>
+<body class="adm-body">
+  <!-- login -->
+  <main id="login-view" class="login" hidden>
+    <a class="brand" href="/"><span class="brand-mark" aria-hidden="true">和楽</span>Waraku Hub</a>
+    <h1>Вход в админку</h1>
+    <form id="login-form" class="stack">
+      <label class="field"><span>Пароль</span>
+        <input type="password" id="login-password" name="password" autocomplete="current-password" required>
+      </label>
+      <p class="form-error" id="login-error" role="alert" hidden></p>
+      <button class="btn btn-primary" type="submit">Войти</button>
+    </form>
+  </main>
 
-  <main class="wrap adm">
-    <!-- login -->
-    <section id="login-view" class="login" hidden>
-      <h1>Вход</h1>
-      <form id="login-form" class="stack">
-        <label class="field"><span>Пароль администратора</span>
-          <input type="password" name="password" autocomplete="current-password" required>
-        </label>
-        <p class="form-error" id="login-error" role="alert" hidden></p>
-        <button class="btn btn-primary" type="submit">Войти</button>
-      </form>
-    </section>
+  <div id="app" class="app" hidden>
+    <aside class="side">
+      <a class="brand" href="/" target="_blank" rel="noopener"><span class="brand-mark" aria-hidden="true">和楽</span>Waraku Hub</a>
+      <nav class="side-nav" aria-label="Разделы">
+        <a href="#overview">Обзор</a>
+        <a href="#games">Игры и скрипты</a>
+        <a href="#keys">Ключи</a>
+        <a href="#changelog">Обновления</a>
+        <a href="#loads">Журнал загрузок</a>
+        <a href="#blacklist">Чёрный список</a>
+        <a href="#settings">Настройки</a>
+      </nav>
+      <button class="btn btn-sm side-out" id="logout" type="button">Выйти</button>
+    </aside>
 
-    <!-- dashboard -->
-    <div id="dash-view" hidden>
-      <section class="adm-sec">
+    <main class="pane">
+      <!-- overview -->
+      <section data-tab="overview">
+        <header class="pane-head"><h1>Обзор</h1></header>
         <div class="tiles" id="tiles"></div>
+        <div class="grid-2">
+          <div class="card">
+            <h2>Выдано ключей за 24 часа</h2>
+            <div id="chart" class="chart" role="img"></div>
+            <div class="chart-axis"><span>24 ч назад</span><span>сейчас</span></div>
+          </div>
+          <div class="card">
+            <h2>Воронка за 24 часа</h2>
+            <ol class="funnel" id="funnel"></ol>
+          </div>
+        </div>
+        <div class="card">
+          <h2>Лоадер</h2>
+          <p class="hint">Эту строку игроки запускают в экзекуторе. Она одна для всех игр.</p>
+          <div class="copyline"><code id="loader-line"></code><button class="btn btn-sm" type="button" data-copy="#loader-line">Копировать</button></div>
+        </div>
       </section>
 
-      <section class="adm-sec grid-2">
-        <div>
-          <h2>Выдано ключей за 24 часа</h2>
-          <div id="chart" class="chart" role="img"></div>
+      <!-- games -->
+      <section data-tab="games" hidden>
+        <header class="pane-head">
+          <h1>Игры и скрипты</h1>
+          <button class="btn btn-primary btn-sm" id="game-new" type="button">Добавить игру</button>
+        </header>
+        <p class="hint lead-hint">Игроки видят на сайте игры со статусом «Работает» и «Обновляется». Код скрипта никогда не показывается на сайте: его получает только лоадер с действующим ключом.</p>
+        <div class="table-wrap">
+          <table class="tbl">
+            <thead><tr><th>Игра</th><th>Place ID</th><th>Статус</th><th>Скрипт</th><th>Обновлено</th><th><span class="visually-hidden">Действия</span></th></tr></thead>
+            <tbody id="games-body"></tbody>
+          </table>
         </div>
-        <div>
-          <h2>Воронка за 24 часа</h2>
-          <ol class="funnel" id="funnel"></ol>
-        </div>
+
+        <form id="game-form" class="card editor" hidden>
+          <h2 id="game-form-title">Новая игра</h2>
+          <div class="row-2">
+            <label class="field"><span>Название</span><input id="g-name" required maxlength="80" placeholder="Blox Fruits"></label>
+            <label class="field"><span>Place ID</span><input id="g-places" placeholder="2753915549, 4442272183" inputmode="numeric">
+              <small>Через запятую, все плейсы игры. Звёздочка <code>*</code> — универсальный скрипт для любых игр без своего.</small></label>
+          </div>
+          <div class="row-2">
+            <label class="field"><span>Статус</span>
+              <select id="g-status">
+                <option value="working">Работает — скрипт выдаётся</option>
+                <option value="updating">Обновляется — видна на сайте, скрипт не выдаётся</option>
+                <option value="hidden">Скрыта — не видна и не выдаётся</option>
+              </select></label>
+            <label class="field"><span>Порядок в списке</span><input id="g-sort" type="number" value="0" min="-1000" max="1000">
+              <small>Меньше — выше.</small></label>
+          </div>
+          <label class="field"><span>Возможности</span><textarea id="g-features" rows="3" placeholder="Автофарм&#10;Телепорты"></textarea>
+            <small>По одной в строке. Показываются на сайте рядом с игрой.</small></label>
+          <div class="field">
+            <div class="script-head">
+              <span>Скрипт</span>
+              <span class="hint" id="g-size"></span>
+              <label class="btn btn-sm file-btn">Загрузить .lua<input type="file" id="g-file" accept=".lua,.luau,.txt"></label>
+            </div>
+            <textarea id="g-script" class="code-area" rows="16" spellcheck="false" placeholder="-- Код скрипта для этой игры"></textarea>
+            <small>Лучше загружать уже обфусцированный код. Каждая выданная копия помечается тегом лицензии ключа.</small>
+          </div>
+          <p class="form-error" id="game-error" role="alert" hidden></p>
+          <div class="actions">
+            <button class="btn btn-primary" type="submit">Сохранить</button>
+            <button class="btn" type="button" id="game-cancel">Отмена</button>
+            <button class="btn danger push" type="button" id="game-delete" hidden>Удалить игру</button>
+          </div>
+        </form>
       </section>
 
-      <section class="adm-sec">
+      <!-- keys -->
+      <section data-tab="keys" hidden>
+        <header class="pane-head"><h1>Ключи</h1></header>
         <div class="sec-row">
-          <h2>Ключи</h2>
           <form id="filters" class="filters">
-            <input type="search" name="search" placeholder="Ключ, HWID или заметка" aria-label="Поиск">
-            <select name="type" aria-label="Тип">
+            <input type="search" id="f-search" name="search" placeholder="Ключ, HWID или заметка" aria-label="Поиск">
+            <select id="f-type" name="type" aria-label="Тип">
               <option value="">Все типы</option><option value="free">Free</option><option value="premium">Premium</option><option value="lifetime">Lifetime</option>
             </select>
-            <select name="status" aria-label="Статус">
+            <select id="f-status" name="status" aria-label="Статус">
               <option value="">Любой статус</option><option value="active">Активные</option><option value="expired">Истекшие</option><option value="revoked">Отозванные</option>
             </select>
           </form>
@@ -76,45 +141,95 @@
         <div class="pager"><span class="muted" id="keys-count"></span>
           <div><button class="btn btn-sm" id="prev" type="button">Назад</button> <button class="btn btn-sm" id="next" type="button">Дальше</button></div>
         </div>
-      </section>
 
-      <section class="adm-sec grid-2">
-        <div>
+        <form id="gen-form" class="card stack">
           <h2>Создать премиум-ключи</h2>
-          <form id="gen-form" class="stack">
-            <div class="row-2">
-              <label class="field"><span>Тип</span>
-                <select name="type"><option value="premium">Premium</option><option value="lifetime">Lifetime</option></select>
-              </label>
-              <label class="field"><span>Срок, дней</span><input type="number" name="days" min="1" max="3650" value="30"></label>
-            </div>
-            <div class="row-2">
-              <label class="field"><span>Количество</span><input type="number" name="count" min="1" max="500" value="1"></label>
-              <label class="field"><span>Заметка</span><input type="text" name="note" maxlength="200" placeholder="Discord ник, заказ…"></label>
-            </div>
-            <p class="hint">Срок начинает идти с первого запуска. Ключ привязывается к устройству, на котором его активировали.</p>
-            <button class="btn btn-primary" type="submit">Создать ключи</button>
-            <textarea id="gen-out" class="out" rows="4" readonly hidden aria-label="Созданные ключи"></textarea>
-          </form>
+          <div class="row-3">
+            <label class="field"><span>Тип</span>
+              <select id="gen-type" name="type"><option value="premium">Premium</option><option value="lifetime">Lifetime</option></select></label>
+            <label class="field"><span>Срок, дней</span><input id="gen-days" type="number" name="days" min="1" max="3650" value="30"></label>
+            <label class="field"><span>Количество</span><input id="gen-count" type="number" name="count" min="1" max="500" value="1"></label>
+          </div>
+          <label class="field"><span>Заметка</span><input id="gen-note" type="text" name="note" maxlength="200" placeholder="Discord ник покупателя"></label>
+          <p class="hint">Срок начинает идти с первого запуска. Ключ привязывается к устройству, на котором его активировали.</p>
+          <div class="actions"><button class="btn btn-primary" type="submit">Создать ключи</button></div>
+          <textarea id="gen-out" class="out" rows="4" readonly hidden aria-label="Созданные ключи"></textarea>
+        </form>
+      </section>
+
+      <!-- changelog -->
+      <section data-tab="changelog" hidden>
+        <header class="pane-head"><h1>Обновления</h1></header>
+        <p class="hint lead-hint">Записи появляются на сайте в блоке «Обновления». Пока записей нет, блок скрыт.</p>
+        <form id="log-form" class="card stack">
+          <div class="row-2">
+            <label class="field"><span>Версия</span><input id="log-version" required maxlength="30" placeholder="1.0.0"></label>
+            <label class="field"><span>Дата</span><input id="log-date" type="date"></label>
+          </div>
+          <label class="field"><span>Что изменилось</span><textarea id="log-changes" rows="4" required placeholder="Добавлена поддержка новой игры&#10;Исправлен автофарм"></textarea>
+            <small>По одному пункту в строке.</small></label>
+          <div class="actions"><button class="btn btn-primary" type="submit">Опубликовать</button></div>
+        </form>
+        <ul class="entries" id="log-list"></ul>
+      </section>
+
+      <!-- loads -->
+      <section data-tab="loads" hidden>
+        <header class="pane-head"><h1>Журнал загрузок</h1></header>
+        <p class="hint lead-hint">Каждая выдача скрипта записывается сюда. В каждую копию скрипта вшит тег лицензии, например <code>-- license 3f9a1c0b7e2d</code>. Нашли слитую копию — вставьте тег в поиск, найдите ключ и отзовите его.</p>
+        <div class="sec-row">
+          <input type="search" id="loads-search" placeholder="Тег лицензии, ключ или HWID" aria-label="Поиск по журналу">
         </div>
-        <div>
-          <h2>Чёрный список HWID</h2>
-          <form id="bl-form" class="stack">
-            <label class="field"><span>HWID</span><input type="text" name="hwid" required></label>
-            <label class="field"><span>Причина</span><input type="text" name="reason" maxlength="200"></label>
-            <button class="btn" type="submit">Заблокировать</button>
-          </form>
-          <ul class="bl" id="bl-list"></ul>
+        <div class="table-wrap">
+          <table class="tbl">
+            <thead><tr><th>Время</th><th>Результат</th><th>Игра</th><th>Ключ</th><th>HWID</th><th>Тег</th></tr></thead>
+            <tbody id="loads-body"></tbody>
+          </table>
         </div>
       </section>
 
-      <section class="adm-sec">
-        <h2>Конфигурация</h2>
-        <dl class="cfg" id="cfg"></dl>
-        <p class="hint">Меняется через переменные окружения в <code class="code">.env</code>, затем перезапуск сервера.</p>
+      <!-- blacklist -->
+      <section data-tab="blacklist" hidden>
+        <header class="pane-head"><h1>Чёрный список</h1></header>
+        <p class="hint lead-hint">Устройство из списка не получит ни ключ, ни скрипт.</p>
+        <form id="bl-form" class="card stack">
+          <div class="row-2">
+            <label class="field"><span>HWID</span><input id="bl-hwid" type="text" name="hwid" required></label>
+            <label class="field"><span>Причина</span><input id="bl-reason" type="text" name="reason" maxlength="200"></label>
+          </div>
+          <div class="actions"><button class="btn" type="submit">Заблокировать</button></div>
+        </form>
+        <ul class="entries" id="bl-list"></ul>
       </section>
-    </div>
-  </main>
+
+      <!-- settings -->
+      <section data-tab="settings" hidden>
+        <header class="pane-head"><h1>Настройки</h1></header>
+        <form id="settings-form" class="card stack">
+          <h2>Сайт</h2>
+          <label class="field"><span>Ссылка на Discord</span><input id="s-discord" type="url" placeholder="https://discord.gg/..."><small>Пусто — кнопки Discord на сайте скрыты.</small></label>
+          <label class="field"><span>Объявление</span><input id="s-announce" maxlength="300" placeholder="Например: скрипт Blox Fruits обновлён"><small>Показывается полосой вверху сайта. Пусто — полосы нет.</small></label>
+          <label class="field"><span>Экзекуторы</span><textarea id="s-exec" rows="4" placeholder="Wave | Windows | full&#10;Delta | Android, iOS | full&#10;Xeno | Windows | partial"></textarea>
+            <small>По одному в строке: название | платформа | full или partial. Пусто — блок на сайте скрыт.</small></label>
+
+          <h2>Ключи</h2>
+          <label class="switch"><input type="checkbox" id="s-enabled"><span>Выдача бесплатных ключей включена</span></label>
+          <div class="row-3">
+            <label class="field"><span>Срок ключа, часов</span><input id="s-hours" type="number" min="1" max="720"></label>
+            <label class="field"><span>Чекпоинтов Linkvertise</span><input id="s-cps" type="number" min="1" max="5"></label>
+            <label class="field"><span>Ключей на IP в сутки</span><input id="s-maxip" type="number" min="1" max="1000"></label>
+          </div>
+          <p class="hint">Изменения применяются в течение 15 секунд, пересобирать сайт не нужно.</p>
+          <div class="actions"><button class="btn btn-primary" type="submit">Сохранить</button></div>
+        </form>
+        <div class="card">
+          <h2>Подключения</h2>
+          <dl class="cfg" id="cfg"></dl>
+          <p class="hint">Ключи Cloudflare и Linkvertise меняются в Vercel → Settings → Environment Variables.</p>
+        </div>
+      </section>
+    </main>
+  </div>
   <div class="toast" role="status"></div>
 </body>
 </html>
