@@ -4,7 +4,7 @@
   "description": "Waraku Hub — website and key system (Cloudflare Turnstile + Linkvertise, 24h HWID-bound keys)",
   "main": "server/index.js",
   "private": true,
-  "engines": { "node": ">=22.13" },
+  "engines": { "node": "22.x" },
   "scripts": {
     "start": "node --disable-warning=ExperimentalWarning --env-file-if-exists=.env server/index.js",
     "dev": "node --disable-warning=ExperimentalWarning --env-file-if-exists=.env --watch server/index.js",
