@@ -11,7 +11,7 @@ const { hashIp, safeEqual } = require('./lib/security');
 const { wrap } = require('./lib/wrap');
 const { keyflowRouter, purgeFlows } = require('./routes/keyflow');
 const { apiRouter } = require('./routes/api');
-const { adminRouter } = require('./routes/admin');
+const { adminRouter, purgeAdminState } = require('./routes/admin');
 
 const ROOT = path.join(__dirname, '..');
 const PUBLIC = path.join(ROOT, 'public');
@@ -26,8 +26,7 @@ function createApp({ cfg = loadConfig(), db, fetchImpl = fetch, now = () => Date
   app.set('trust proxy', cfg.trustProxy ? 1 : false);
 
   app.use((req, res, next) => {
-    const ip = (cfg.behindCloudflare && req.headers['cf-connecting-ip']) || req.ip;
-    req.ipHash = hashIp(cfg.sessionSecret, ip);
+    req.ipHash = hashIp(cfg.ipHashSecret, req.ip);
 
     const nonce = crypto.randomBytes(16).toString('base64');
     res.locals.nonce = nonce;
@@ -51,19 +50,28 @@ function createApp({ cfg = loadConfig(), db, fetchImpl = fetch, now = () => Date
 
   app.use(keyflowRouter({ db, cfg, keys, content, fetchImpl, now }));
   app.use(apiRouter({ cfg, keys, content, rootDir: ROOT, now }));
-  app.use('/api/admin', adminRouter({ cfg, keys, content, now }));
+  app.use('/api/admin', adminRouter({ db, cfg, keys, content, now }));
+
+  const cleanup = async () => {
+    const time = now();
+    await keys.cleanup();
+    await purgeFlows(db, time);
+    await purgeAdminState(db, time);
+  };
 
   // Daily housekeeping (Vercel Cron calls this with Authorization: Bearer $CRON_SECRET).
   app.get('/api/cron/cleanup', wrap(async (req, res) => {
     const auth = req.headers.authorization || '';
     if (!cfg.cronSecret || !safeEqual(auth, `Bearer ${cfg.cronSecret}`)) return res.status(401).json({ ok: false });
-    await keys.cleanup();
-    await purgeFlows(db, now());
+    await cleanup();
     res.json({ ok: true });
   }));
 
   const page = (file) => (req, res) => res.sendFile(path.join(PUBLIC, file));
-  app.get('/getkey', page('getkey.html'));
+  app.get(['/getkey', '/getkey.html'], (req, res) => {
+    res.set('Referrer-Policy', 'strict-origin');
+    page('getkey.html')(req, res);
+  });
   app.get('/admin', page('admin.html'));
   app.use(express.static(PUBLIC, { extensions: ['html'], maxAge: cfg.production ? '1h' : 0 }));
 
@@ -82,6 +90,7 @@ function createApp({ cfg = loadConfig(), db, fetchImpl = fetch, now = () => Date
   app.locals.keys = keys;
   app.locals.content = content;
   app.locals.db = db;
+  app.locals.cleanup = cleanup;
   return app;
 }
 
@@ -89,8 +98,7 @@ if (require.main === module) {
   const cfg = loadConfig();
   const app = createApp({ cfg });
   const cleanup = setInterval(() => {
-    app.locals.keys.cleanup().catch(console.error);
-    purgeFlows(app.locals.db).catch(console.error);
+    app.locals.cleanup().catch(console.error);
   }, 60 * 60 * 1000);
   cleanup.unref();
   app.listen(cfg.port, () => {

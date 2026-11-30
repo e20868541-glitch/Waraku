@@ -37,6 +37,7 @@ function createKeyStore(db, cfg, now = () => Date.now()) {
   function publicView(row) {
     if (!row) return null;
     return {
+      id: Number(row.id),
       key: row.key,
       type: row.type,
       hwid: row.hwid,
@@ -59,23 +60,9 @@ function createKeyStore(db, cfg, now = () => Date.now()) {
       return !!(await one('bl_get', [hwid]));
     },
 
-    async findActiveFreeKey(hwid) {
-      return one('key_active_free', [hwid, now()]);
-    },
-
     async ipQuotaLeft(ipHash, max = cfg.maxKeysPerIpPerDay) {
       const { n } = await one('key_count_ip', [ipHash, now() - DAY]);
       return Math.max(0, max - Number(n));
-    },
-
-    /** Free key from the Turnstile + Linkvertise flow: bound to the HWID immediately. */
-    async issueFreeKey(hwid, ipHash, hours = cfg.keyDurationHours) {
-      const t = now();
-      const duration = hours * HOUR;
-      const key = await uniqueKey();
-      await db.q('key_insert', [key, 'free', hwid, null, t, duration, t, t + duration, ipHash]);
-      await track('key_issued');
-      return one('key_get', [key]);
     },
 
     /** Premium / lifetime keys made in the admin panel. HWID binds on first use. */
@@ -97,40 +84,33 @@ function createKeyStore(db, cfg, now = () => Date.now()) {
      */
     async validate(key, hwid) {
       if (typeof key !== 'string' || !hwid) return { status: 'invalid' };
+      const t = now();
+      const normalized = key.trim().toUpperCase();
+      const updated = await one('key_use', [hwid, t, normalized]);
+      if (updated) {
+        await track('validate_ok');
+        return { status: 'valid', key: updated };
+      }
       if (await one('bl_get', [hwid])) return { status: 'blacklisted' };
-      const row = await one('key_get', [key.trim().toUpperCase()]);
+      const row = await one('key_get', [normalized]);
       if (!row) return { status: 'invalid' };
       if (row.revoked) return { status: 'revoked' };
-
-      const t = now();
-      if (!row.hwid) {
-        // First activation: bind to this device, start the clock.
-        const expires = row.duration_ms == null ? null : t + Number(row.duration_ms);
-        await db.q('key_bind', [hwid, t, expires, row.id]);
-        row.hwid = hwid;
-        row.activated_at = t;
-        row.expires_at = expires;
-      } else if (row.hwid !== hwid) {
-        return { status: 'hwid_mismatch' };
-      }
-      if (row.expires_at != null && row.expires_at <= t) return { status: 'expired', key: row };
-
-      await db.q('key_touch', [t, row.id]);
-      await track('validate_ok');
-      return { status: 'valid', key: row };
+      if (row.hwid && row.hwid !== hwid) return { status: 'hwid_mismatch' };
+      if (row.expires_at != null && Number(row.expires_at) <= t) return { status: 'expired', key: row };
+      return { status: 'invalid' };
     },
 
     async get(key) {
       return one('key_get', [key]);
     },
-    async setRevoked(key, revoked) {
-      return (await db.q('key_revoke', [!!revoked, key])).length > 0;
+    async setRevoked(id, revoked) {
+      return (await db.q('key_revoke_by_id', [!!revoked, id])).length > 0;
     },
-    async resetHwid(key) {
-      return (await db.q('key_reset_hwid', [key])).length > 0;
+    async resetHwid(id) {
+      return (await db.q('key_reset_hwid_by_id', [id])).length > 0;
     },
-    async remove(key) {
-      return (await db.q('key_delete', [key])).length > 0;
+    async remove(id) {
+      return (await db.q('key_delete_by_id', [id])).length > 0;
     },
 
     async blacklistAdd(hwid, reason) {

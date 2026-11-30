@@ -208,7 +208,7 @@
 
   document.addEventListener('DOMContentLoaded', async () => {
     const params = new URLSearchParams(location.search);
-    const hwid = params.get('hwid');
+    const hwid = new URLSearchParams(location.hash.slice(1)).get('hwid') || params.get('hwid');
     errorCode = params.get('error');
     if (hwid || errorCode) history.replaceState(null, '', '/getkey');
 

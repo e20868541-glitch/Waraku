@@ -56,6 +56,8 @@ async function runFlow(t, cps = 1) {
   return (await t.req('/api/flow/state')).data;
 }
 
+const validateKey = (t, key, hwid) => t.req('/api/v1/key/validate', { method: 'POST', body: { key, hwid } });
+
 test('full flow issues a 24h key bound to the HWID', async () => {
   const t = await boot();
   try {
@@ -63,29 +65,33 @@ test('full flow issues a 24h key bound to the HWID', async () => {
     assert.equal(state.stage, 'done');
     assert.match(state.key, /^WARAKU-[A-Z2-9]{4}-[A-Z2-9]{4}-[A-Z2-9]{4}-[A-Z2-9]{4}$/);
 
-    const ok = await t.req(`/api/v1/key/validate?key=${state.key}&hwid=${HWID}`);
+    const ok = await validateKey(t, state.key, HWID);
     assert.equal(ok.data.valid, true);
     assert.equal(ok.data.remainingSeconds, 24 * 3600);
 
-    const other = await t.req(`/api/v1/key/validate?key=${state.key}&hwid=OTHERDEVICE123`);
+    const other = await validateKey(t, state.key, 'OTHERDEVICE123');
     assert.equal(other.data.status, 'hwid_mismatch');
 
     t.advance(24 * 3600 * 1000 + 1);
-    const exp = await t.req(`/api/v1/key/validate?key=${state.key}&hwid=${HWID}`);
+    const exp = await validateKey(t, state.key, HWID);
     assert.equal(exp.data.status, 'expired');
   } finally {
     t.close();
   }
 });
 
-test('same HWID gets its existing key back instead of a new flow', async () => {
+test('only the original browser session can recover a free key', async () => {
   const t = await boot();
   try {
     const first = await runFlow(t);
+    t.advance(31 * 60_000);
+    const sameBrowser = await t.req('/api/flow/start', { method: 'POST', body: { hwid: HWID } });
+    assert.equal(sameBrowser.data.stage, 'done');
+    assert.equal(sameBrowser.data.key, first.key);
     t.clearCookie();
-    const again = await t.req('/api/flow/start', { method: 'POST', body: { hwid: HWID } });
-    assert.equal(again.data.stage, 'done');
-    assert.equal(again.data.key, first.key);
+    const newBrowser = await t.req('/api/flow/start', { method: 'POST', body: { hwid: HWID } });
+    assert.equal(newBrowser.data.stage, 'captcha');
+    assert.equal(Object.hasOwn(newBrowser.data, 'key'), false);
   } finally {
     t.close();
   }
@@ -233,18 +239,20 @@ test('admin premium keys bind to the first device and can be reset', async () =>
     const made = await t.req('/api/admin/keys', { method: 'POST', body: { type: 'premium', durationHours: 48, count: 2 } });
     assert.equal(made.data.keys.length, 2);
     const key = made.data.keys[0];
+    const id = (await t.req('/api/admin/keys/search', { method: 'POST', body: { search: key } })).data.rows[0].id;
 
-    assert.equal((await t.req(`/api/v1/key/validate?key=${key}&hwid=DEVICE-ONE-1`)).data.remainingSeconds, 48 * 3600);
-    assert.equal((await t.req(`/api/v1/key/validate?key=${key}&hwid=DEVICE-TWO-2`)).data.status, 'hwid_mismatch');
-    await t.req(`/api/admin/keys/${key}/reset-hwid`, { method: 'POST', body: {} });
-    assert.equal((await t.req(`/api/v1/key/validate?key=${key}&hwid=DEVICE-TWO-2`)).data.valid, true);
+    assert.equal((await validateKey(t, key, 'DEVICE-ONE-1')).data.remainingSeconds, 48 * 3600);
+    assert.equal((await validateKey(t, key, 'DEVICE-TWO-2')).data.status, 'hwid_mismatch');
+    t.advance(60 * 60_000);
+    await t.req(`/api/admin/keys/${id}/reset-hwid`, { method: 'POST', body: {} });
+    assert.equal((await validateKey(t, key, 'DEVICE-TWO-2')).data.remainingSeconds, 47 * 3600);
 
-    await t.req(`/api/admin/keys/${key}/revoke`, { method: 'POST', body: { revoked: true } });
-    assert.equal((await t.req(`/api/v1/key/validate?key=${key}&hwid=DEVICE-TWO-2`)).data.status, 'revoked');
+    await t.req(`/api/admin/keys/${id}/revoke`, { method: 'POST', body: { revoked: true } });
+    assert.equal((await validateKey(t, key, 'DEVICE-TWO-2')).data.status, 'revoked');
 
     const lt = await t.req('/api/admin/keys', { method: 'POST', body: { type: 'lifetime' } });
     t.advance(1000 * 24 * 3600 * 1000);
-    const v = await t.req(`/api/v1/key/validate?key=${lt.data.keys[0]}&hwid=DEVICE-ONE-1`);
+    const v = await validateKey(t, lt.data.keys[0], 'DEVICE-ONE-1');
     assert.equal(v.data.valid, true);
     assert.equal(v.data.remainingSeconds, null);
   } finally {
@@ -292,7 +300,7 @@ test('supabase adapter calls the waraku_q RPC with the server secret', async () 
 test('every SQLite statement exists in the Supabase gateway', () => {
   const fs = require('node:fs');
   const sql = fs.readFileSync('supabase/migrations/' + fs.readdirSync('supabase/migrations').sort().pop(), 'utf8');
-  for (const name of Object.keys(SQLITE_STATEMENTS)) assert.ok(sql.includes(`when '${name}'`), `missing ${name} in gateway`);
+  for (const name of [...Object.keys(SQLITE_STATEMENTS), 'flow_complete_checkpoint']) assert.ok(sql.includes(`when '${name}'`), `missing ${name} in gateway`);
 });
 
 // ── scripts, content, settings ─────────────────────────────────────────
@@ -303,7 +311,7 @@ async function adminLogin(t) {
 }
 
 const scriptReq = async (t, key, hwid, place) => {
-  const r = await t.req(`/api/v1/script?key=${key}&hwid=${hwid}&place=${place}`, { raw: true });
+  const r = await t.req('/api/v1/script', { method: 'POST', body: { key, hwid, place }, raw: true });
   return { status: r.status, text: await r.text(), cache: r.headers.get('cache-control') };
 };
 
@@ -344,7 +352,11 @@ test('scripts are only served to a valid key, watermarked and logged', async () 
     // leak tracing: the watermark finds the key
     const loads = (await t.req('/api/admin/loads?search=' + fp)).data.loads;
     assert.equal(loads.length, 1);
-    assert.equal(loads[0].key, key);
+    assert.equal(Object.hasOwn(loads[0], 'key'), false);
+    assert.equal(Object.hasOwn(loads[0], 'hwid'), false);
+    assert.equal(loads[0].fp, fp);
+    const license = await t.req('/api/admin/keys/search', { method: 'POST', body: { search: '#' + loads[0].keyId } });
+    assert.equal(license.data.rows[0].key, key);
     assert.equal(loads[0].gameName, 'Test Game');
 
     // universal fallback and "updating" status
@@ -389,7 +401,7 @@ test('admin settings drive the site and the key flow', async () => {
 
     t.clearCookie();
     const state = await runFlow(t, 2); // two checkpoints now required
-    const v = await t.req(`/api/v1/key/validate?key=${state.key}&hwid=${HWID}`);
+    const v = await validateKey(t, state.key, HWID);
     assert.equal(v.data.remainingSeconds, 12 * 3600);
 
     await adminLogin(t);
@@ -420,4 +432,43 @@ test('opening the loader URL as a web page redirects to Waraku', async (ctx) => 
   assert.equal(loader.headers.get('content-disposition'), 'attachment; filename="loader.lua"');
   assert.equal(loader.headers.get('cache-control'), 'no-store');
   assert.match(loader.headers.get('vary'), /\bAccept\b/);
+});
+
+test('logout invalidates the session and rejects cross-site forms', async (ctx) => {
+  const t = await boot();
+  ctx.after(t.close);
+  const login = await t.req('/api/admin/login', { method: 'POST', body: { password: 'pw' }, raw: true });
+  const session = login.headers.get('set-cookie').split(';')[0];
+  assert.equal((await t.req('/api/admin/logout', { method: 'POST', body: {}, headers: { 'Sec-Fetch-Site': 'cross-site' } })).status, 403);
+  assert.equal((await t.req('/api/admin/stats')).status, 200);
+  assert.equal((await t.req('/api/admin/logout', { method: 'POST', body: {} })).status, 200);
+  assert.equal((await t.req('/api/admin/stats', { headers: { cookie: session } })).status, 401);
+});
+
+test('the application rejects legacy key-bearing GET routes and keeps public lookup functional', async (ctx) => {
+  const t = await boot();
+  ctx.after(t.close);
+  for (const route of ['/api/v1/key/validate', '/api/v1/script', '/api/v1/key/link']) {
+    const r = await t.req(route, { raw: true });
+    assert.equal(r.status, 405);
+    assert.equal(r.headers.get('allow'), 'POST');
+  }
+  const { data } = await t.req('/api/v1/key/link', { method: 'POST', body: { hwid: HWID } });
+  assert.equal(new URL(data.url).search, '');
+  assert.equal(new URL(data.url).hash, '#hwid=' + HWID);
+});
+
+test('publishing a replacement changes status, version and body together', async (ctx) => {
+  const t = await boot();
+  ctx.after(t.close);
+  const { key } = await runFlow(t);
+  await adminLogin(t);
+  const game = { name: 'Test Game', placeIds: '123' };
+  const { data: { id } } = await t.req('/api/admin/games', { method: 'POST', body: { ...game, status: 'hidden', script: '-- previous' } });
+  assert.equal((await scriptReq(t, key, HWID, '123')).status, 404);
+  assert.equal((await t.req('/api/admin/games/' + id, { method: 'PUT', body: { ...game, status: 'working', script: '-- replacement' } })).status, 200);
+  const script = await scriptReq(t, key, HWID, '123');
+  assert.match(script.text, /v2/);
+  assert.match(script.text, /-- replacement$/);
+  assert.doesNotMatch(script.text, /-- previous/);
 });

@@ -171,13 +171,12 @@
   }
 
   async function loadKeys() {
-    const qs = new URLSearchParams({ limit: PAGE, offset, search: $('#f-search').value, type: $('#f-type').value, status: $('#f-status').value });
-    const r = await api('/keys?' + qs);
+    const r = await api('/keys/search', 'POST', { limit: PAGE, offset, search: $('#f-search').value, type: $('#f-type').value, status: $('#f-status').value });
     const total = r.total || 0;
     $('#keys-body').innerHTML = r.rows?.length ? r.rows.map((k) => {
       const dead = k.revoked || (k.expiresAt && k.expiresAt <= Date.now());
       const key = esc(k.key);
-      return `<tr class="${dead ? 'dead' : ''}">
+      return `<tr class="${dead ? 'dead' : ''}" data-key-id="${Number(k.id)}">
         <td class="mono">${key}</td>
         <td>${esc(k.type)}${k.note ? `<div class="hint">${esc(k.note)}</div>` : ''}</td>
         <td class="h" title="${esc(k.hwid || '')}">${esc(k.hwid || 'не привязан')}</td>
@@ -208,17 +207,20 @@
 
   // ── loads ────────────────────────────────────────────────────────────
   async function loadLoads() {
-    const q = $('#loads-search').value.trim();
+    const q = $('#loads-search').value.trim().toLowerCase();
+    if (q && !/^[0-9a-f]{1,12}$/.test(q)) {
+      $('#loads-body').innerHTML = empty(5, 'Введите тег лицензии (до 12 шестнадцатеричных символов).');
+      return;
+    }
     const { loads = [] } = await api('/loads?search=' + encodeURIComponent(q));
     $('#loads-body').innerHTML = loads.length ? loads.map((l) => `
       <tr>
         <td>${df.format(new Date(l.createdAt))}</td>
         <td>${l.ok ? '<span class="pill">выдан</span>' : `<span class="pill bad">${esc(l.reason || 'отказ')}</span>`}</td>
         <td>${esc(l.gameName || (l.placeId ? 'place ' + l.placeId : '—'))}</td>
-        <td class="mono">${esc(l.key || '—')}</td>
-        <td class="h" title="${esc(l.hwid || '')}">${esc(l.hwid || '—')}</td>
+        <td class="mono">${l.keyId == null ? '—' : '#' + Number(l.keyId)}</td>
         <td class="mono">${esc(l.fp || '—')}</td>
-      </tr>`).join('') : empty(6, q ? 'По этому запросу ничего не найдено.' : 'Загрузок пока не было.');
+      </tr>`).join('') : empty(5, q ? 'По этому запросу ничего не найдено.' : 'Загрузок пока не было.');
   }
 
   // ── blacklist ────────────────────────────────────────────────────────
@@ -315,7 +317,7 @@
       const b = e.target.closest('button[data-act]');
       if (!b) return;
       const key = b.dataset.key;
-      const enc = encodeURIComponent(key);
+      const enc = b.closest('tr').dataset.keyId;
       if (b.dataset.act === 'copy') return copyText(key);
       if (b.dataset.act === 'reset') { await api(`/keys/${enc}/reset-hwid`, 'POST'); toast('HWID сброшен'); }
       if (b.dataset.act === 'revoke') { await api(`/keys/${enc}/revoke`, 'POST', { revoked: true }); toast('Ключ отозван'); }

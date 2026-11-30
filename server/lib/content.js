@@ -134,9 +134,8 @@ function createContent(db, cfg, now = () => Date.now()) {
     },
     async updateGame(id, input) {
       const g = cleanGame(input);
-      const ok = (await db.q('game_update', [Number(id), g.name, g.placeIds, g.status, g.features, g.sort, now()])).length > 0;
-      if (ok && typeof input.script === 'string') await db.q('game_set_script', [Number(id), input.script, now()]);
-      return ok;
+      const script = typeof input.script === 'string' ? input.script : null;
+      return (await db.q('game_update', [Number(id), g.name, g.placeIds, g.status, g.features, g.sort, now(), script])).length > 0;
     },
     async deleteGame(id) {
       return (await db.q('game_delete', [Number(id)])).length > 0;
@@ -159,13 +158,13 @@ function createContent(db, cfg, now = () => Date.now()) {
       return (await db.q('changelog_delete', [Number(id)])).length > 0;
     },
 
-    async logLoad({ key, hwid, fp, gameId, placeId, ok, reason, ipHash }) {
-      await db.q('load_add', [key || null, hwid || null, fp || null, gameId ?? null, placeId || null, !!ok, reason || null, ipHash || null, now()]);
+    async logLoad({ fp, keyId, gameId, placeId, ok, reason, ipHash }) {
+      await db.q('load_add', [null, null, fp || null, gameId ?? null, placeId || null, !!ok, reason || null, ipHash || null, now(), keyId ?? null]);
     },
     async loads(search, limit = 100) {
       const rows = await db.q('loads_list', [search ? `%${search}%` : null, limit]);
       return rows.map((l) => ({
-        id: Number(l.id), key: l.key, hwid: l.hwid, fp: l.fp, gameName: l.game_name, placeId: l.place_id,
+        id: Number(l.id), keyId: l.key_id == null ? null : Number(l.key_id), fp: l.fp, gameName: l.game_name, placeId: l.place_id,
         ok: !!l.ok, reason: l.reason, createdAt: Number(l.created_at),
       }));
     },

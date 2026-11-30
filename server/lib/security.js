@@ -67,4 +67,4 @@ function isValidHwid(hwid) {
   return typeof hwid === 'string' && HWID_RE.test(hwid);
 }
 
-module.exports = { sign, unsign, safeEqual, hashIp, randomToken, parseCookies, cookieHeader, isValidHwid };
+module.exports = { hmac, sign, unsign, safeEqual, hashIp, randomToken, parseCookies, cookieHeader, isValidHwid };

@@ -13,7 +13,7 @@
   <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Noto+Serif+JP:wght@900&text=%E5%92%8C%E6%A5%BD&display=block">
   <link rel="stylesheet" href="/assets/css/main.css">
   <link rel="stylesheet" href="/assets/css/admin.css">
-  <script src="/assets/js/admin.js" defer></script>
+  <script src="/assets/js/admin.js?v=2" defer></script>
 </head>
 <body class="adm-body">
   <!-- login -->
@@ -123,7 +123,7 @@
         <header class="pane-head"><h1>Ключи</h1></header>
         <div class="sec-row">
           <form id="filters" class="filters">
-            <input type="search" id="f-search" name="search" placeholder="Ключ, HWID или заметка" aria-label="Поиск">
+            <input type="search" id="f-search" name="search" placeholder="Ключ, #ID, HWID или заметка" aria-label="Поиск">
             <select id="f-type" name="type" aria-label="Тип">
               <option value="">Все типы</option><option value="free">Free</option><option value="premium">Premium</option><option value="lifetime">Lifetime</option>
             </select>
@@ -178,11 +178,11 @@
         <header class="pane-head"><h1>Журнал загрузок</h1></header>
         <p class="hint lead-hint">Каждая выдача скрипта записывается сюда. В каждую копию скрипта вшит тег лицензии, например <code>-- license 3f9a1c0b7e2d</code>. Нашли слитую копию — вставьте тег в поиск, найдите ключ и отзовите его.</p>
         <div class="sec-row">
-          <input type="search" id="loads-search" placeholder="Тег лицензии, ключ или HWID" aria-label="Поиск по журналу">
+          <input type="search" id="loads-search" placeholder="Тег лицензии" aria-label="Поиск по журналу">
         </div>
         <div class="table-wrap">
           <table class="tbl">
-            <thead><tr><th>Время</th><th>Результат</th><th>Игра</th><th>Ключ</th><th>HWID</th><th>Тег</th></tr></thead>
+            <thead><tr><th>Время</th><th>Результат</th><th>Игра</th><th>ID ключа</th><th>Тег</th></tr></thead>
             <tbody id="loads-body"></tbody>
           </table>
         </div>

@@ -34,8 +34,7 @@ function loadConfig(env = process.env) {
     supabaseUrl: (env.SUPABASE_URL || '').trim(),
     supabaseKey: (env.SUPABASE_PUBLISHABLE_KEY || '').trim(),
     dbSecret: env.WARAKU_DB_SECRET || '',
-    // Only trust Cloudflare's client-IP header when the site really sits behind Cloudflare.
-    behindCloudflare: env.BEHIND_CLOUDFLARE === '1',
+    ipHashSecret: env.CLIENT_IP_HASH_SECRET || '',
     // Lets the hosted site start while the free-key flow is paused for setup.
     allowTestMode: env.ALLOW_TEST_MODE === '1',
     cronSecret: env.CRON_SECRET || '',
@@ -71,6 +70,7 @@ function loadConfig(env = process.env) {
     if (production) problems.push('SESSION_SECRET is required in production');
     cfg.sessionSecret = crypto.randomBytes(32).toString('hex');
   }
+  if (!cfg.ipHashSecret) cfg.ipHashSecret = cfg.sessionSecret;
   if (cfg.supabaseUrl && (!cfg.supabaseKey || !cfg.dbSecret)) {
     problems.push('SUPABASE_URL needs SUPABASE_PUBLISHABLE_KEY and WARAKU_DB_SECRET');
   }

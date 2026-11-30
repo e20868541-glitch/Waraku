@@ -23,11 +23,12 @@ function apiRouter({ cfg, keys, content, rootDir, now = () => Date.now() }) {
   const loadstring = `loadstring(game:HttpGet("${cfg.publicUrl}/loader.lua"))()`;
 
   const readKeyHwid = (req) => {
-    const src = req.method === 'GET' ? req.query : req.body || {};
+    const src = req.body || {};
     return { key: String(src.key || '').trim().toUpperCase().slice(0, 64), hwid: String(src.hwid || '').trim(), src };
   };
 
   const validate = wrap(async (req, res) => {
+    res.setHeader('Cache-Control', 'no-store');
     const { key, hwid } = readKeyHwid(req);
     if (!key || !isValidHwid(hwid)) {
       return res.status(400).json({ ok: false, valid: false, status: 'bad_request', message: 'key and hwid are required' });
@@ -39,7 +40,6 @@ function apiRouter({ cfg, keys, content, rootDir, now = () => Date.now() }) {
       out.expiresAt = row.expires_at == null ? null : Number(row.expires_at);
       out.remainingSeconds = row.expires_at == null ? null : Math.max(0, Math.floor((Number(row.expires_at) - now()) / 1000));
     }
-    res.setHeader('Cache-Control', 'no-store');
     res.json(out);
   });
 
@@ -55,7 +55,7 @@ function apiRouter({ cfg, keys, content, rootDir, now = () => Date.now() }) {
     res.setHeader('Cache-Control', 'no-store');
     res.type('text/plain');
     const deny = async (status, message, extra = {}) => {
-      await content.logLoad({ key, hwid, placeId, ok: false, reason: message, ipHash: req.ipHash, ...extra });
+      await content.logLoad({ placeId, ok: false, reason: message, ipHash: req.ipHash, ...extra });
       res.status(status).send(`--WARAKU:ERR ${message}\n`);
     };
 
@@ -69,7 +69,7 @@ function apiRouter({ cfg, keys, content, rootDir, now = () => Date.now() }) {
     if (!game.script.trim()) return deny(503, `${game.name} has no script yet`, { gameId: game.id });
 
     const fp = content.fingerprint(key);
-    await content.logLoad({ key, hwid, fp, gameId: game.id, placeId, ok: true, ipHash: req.ipHash });
+    await content.logLoad({ fp, keyId: v.key.id, gameId: game.id, placeId, ok: true, ipHash: req.ipHash });
     res.send(
       `--WARAKU:OK\n` +
       `-- Waraku Hub | ${game.name} v${game.version} | license ${fp}\n` +
@@ -98,15 +98,19 @@ function apiRouter({ cfg, keys, content, rootDir, now = () => Date.now() }) {
   const v1 = express.Router();
   v1.use(express.json({ limit: '8kb' }));
   v1.use(rateLimit({ windowMs: 60_000, max: 60, name: 'api' }));
-  v1.get('/key/validate', validate);
+  const postOnly = (req, res) => res.set({ 'Cache-Control': 'no-store', Allow: 'POST' })
+    .status(405).json({ ok: false, error: 'post_required' });
+  v1.get('/key/validate', postOnly);
   v1.post('/key/validate', validate);
-  v1.get('/script', rateLimit({ windowMs: 60_000, max: 15, name: 'script' }), script);
+  v1.get('/script', postOnly);
   v1.post('/script', rateLimit({ windowMs: 60_000, max: 15, name: 'script' }), script);
 
-  v1.get('/key/link', (req, res) => {
-    const hwid = String(req.query.hwid || '').trim();
+  v1.get('/key/link', postOnly);
+  v1.post('/key/link', (req, res) => {
+    const hwid = String(req.body?.hwid || '').trim();
     if (!isValidHwid(hwid)) return res.status(400).json({ ok: false, error: 'bad_hwid' });
-    res.json({ ok: true, url: `${cfg.publicUrl}/getkey?hwid=${encodeURIComponent(hwid)}` });
+    res.set('Cache-Control', 'no-store');
+    res.json({ ok: true, url: `${cfg.publicUrl}/getkey#hwid=${encodeURIComponent(hwid)}` });
   });
 
   // Everything the landing page shows, in one request.

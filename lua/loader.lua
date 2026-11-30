@@ -41,17 +41,22 @@ local function urlEncode(s)
     return (tostring(s):gsub("[^%w%-_%.~]", function(c) return string.format("%%%02X", string.byte(c)) end))
 end
 
-local function httpGet(url)
+local function postJson(path, data)
+    local options = {
+        Url = API .. path, Method = "POST",
+        Headers = { ["Content-Type"] = "application/json" },
+        Body = HttpService:JSONEncode(data),
+    }
     if httpRequest then
-        local ok, res = pcall(httpRequest, { Url = url, Method = "GET" })
+        local ok, res = pcall(httpRequest, options)
         if ok and res then return res.Body end
     end
-    local ok, body = pcall(game.HttpGet, game, url)
-    return ok and body or nil
+    local ok, res = pcall(HttpService.RequestAsync, HttpService, options)
+    return ok and res and res.Body or nil
 end
 
 local function validate(key, hwid)
-    local body = httpGet(API .. "/api/v1/key/validate?key=" .. urlEncode(key) .. "&hwid=" .. urlEncode(hwid))
+    local body = postJson("/api/v1/key/validate", { key = key, hwid = hwid })
     if not body then return false, "Can't reach the key server" end
     local ok, data = pcall(HttpService.JSONDecode, HttpService, body)
     if not ok or type(data) ~= "table" then return false, "Bad server response" end
@@ -81,8 +86,7 @@ end
 
 local function launchHub(key, info)
     getgenv().WarakuHub = { key = key, expiresAt = info and info.expiresAt }
-    local url = API .. "/api/v1/script?key=" .. urlEncode(key) .. "&hwid=" .. urlEncode(getHwid()) .. "&place=" .. tostring(game.PlaceId)
-    local body = httpGet(url)
+    local body = postJson("/api/v1/script", { key = key, hwid = getHwid(), place = tostring(game.PlaceId) })
     if type(body) ~= "string" then return notify("Can't reach the script server.") end
     local status, rest = body:match("^%-%-WARAKU:(%u+)%s?([^\n]*)")
     if status ~= "OK" then return notify(rest ~= "" and rest or "Script is not available.") end
@@ -92,7 +96,7 @@ local function launchHub(key, info)
 end
 
 local HWID = getHwid()
-local LINK = API .. "/getkey?hwid=" .. urlEncode(HWID)
+local LINK = API .. "/getkey#hwid=" .. urlEncode(HWID)
 
 -- Saved key still valid → skip the UI.
 local saved = loadSavedKey()

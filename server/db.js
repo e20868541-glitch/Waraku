@@ -38,12 +38,18 @@ CREATE TABLE IF NOT EXISTS changelog (
 CREATE TABLE IF NOT EXISTS site_settings (name TEXT PRIMARY KEY, value TEXT NOT NULL, updated_at INTEGER NOT NULL);
 CREATE TABLE IF NOT EXISTS loads (
   id INTEGER PRIMARY KEY AUTOINCREMENT, key TEXT, hwid TEXT, fp TEXT, game_id INTEGER, place_id TEXT,
-  ok INTEGER NOT NULL, reason TEXT, ip_hash TEXT, created_at INTEGER NOT NULL);
+  ok INTEGER NOT NULL, reason TEXT, ip_hash TEXT, created_at INTEGER NOT NULL, key_id INTEGER);
 CREATE INDEX IF NOT EXISTS idx_loads_created ON loads(created_at);
+CREATE TABLE IF NOT EXISTS admin_sessions (id TEXT PRIMARY KEY, expires_at INTEGER NOT NULL);
+CREATE INDEX IF NOT EXISTS idx_admin_sessions_expires ON admin_sessions(expires_at);
+CREATE TABLE IF NOT EXISTS admin_login_limits (ip_hash TEXT PRIMARY KEY, expires_at INTEGER NOT NULL, attempts INTEGER NOT NULL);
+CREATE INDEX IF NOT EXISTS idx_admin_login_limits_expires ON admin_login_limits(expires_at);
+CREATE TABLE IF NOT EXISTS checkpoint_proofs (id TEXT PRIMARY KEY, created_at INTEGER NOT NULL);
+CREATE INDEX IF NOT EXISTS idx_checkpoint_proofs_created ON checkpoint_proofs(created_at);
 `;
 
 const LIST_WHERE = `
-  (?1 IS NULL OR key LIKE ?1 OR hwid LIKE ?1 OR note LIKE ?1)
+  (?1 IS NULL OR key LIKE ?1 OR hwid LIKE ?1 OR note LIKE ?1 OR ('#' || id) LIKE ?1)
   AND (?2 IS NULL OR type = ?2)
   AND (?3 IS NULL
        OR (?3 = 'active' AND revoked = 0 AND (expires_at IS NULL OR expires_at > ?4))
@@ -60,9 +66,18 @@ const SQLITE_STATEMENTS = {
   key_count_ip: `SELECT COUNT(*) AS n FROM keys WHERE ip_hash = ? AND type = 'free' AND created_at > ?`,
   key_bind: 'UPDATE keys SET hwid = ?, activated_at = ?, expires_at = ? WHERE id = ?',
   key_touch: 'UPDATE keys SET last_used_at = ?, uses = uses + 1 WHERE id = ?',
+  key_use: `UPDATE keys SET hwid = coalesce(hwid, ?1), activated_at = coalesce(activated_at, ?2),
+    expires_at = CASE WHEN activated_at IS NULL AND hwid IS NULL AND duration_ms IS NOT NULL THEN ?2 + duration_ms ELSE expires_at END,
+    last_used_at = ?2, uses = uses + 1
+    WHERE key = ?3 AND revoked = 0 AND (hwid IS NULL OR hwid = ?1)
+      AND (expires_at IS NULL OR expires_at > ?2) AND NOT EXISTS (SELECT 1 FROM blacklist WHERE hwid = ?1)
+    RETURNING *`,
   key_revoke: 'UPDATE keys SET revoked = ? WHERE key = ? RETURNING key',
   key_reset_hwid: 'UPDATE keys SET hwid = NULL WHERE key = ? RETURNING key',
   key_delete: 'DELETE FROM keys WHERE key = ? RETURNING key',
+  key_revoke_by_id: 'UPDATE keys SET revoked = ? WHERE id = ? RETURNING id',
+  key_reset_hwid_by_id: 'UPDATE keys SET hwid = NULL WHERE id = ? RETURNING id',
+  key_delete_by_id: 'DELETE FROM keys WHERE id = ? RETURNING id',
   keys_list: `SELECT * FROM keys WHERE ${LIST_WHERE} ORDER BY created_at DESC LIMIT ?5 OFFSET ?6`,
   keys_count: `SELECT COUNT(*) AS n FROM keys WHERE ${LIST_WHERE}`,
   purge_keys: `DELETE FROM keys WHERE type = 'free' AND expires_at < ?`,
@@ -91,14 +106,30 @@ const SQLITE_STATEMENTS = {
   flow_advance: 'UPDATE flows SET stage = ?, cp_token = ?, cp_started_at = NULL WHERE id = ?',
   flow_start_cp: 'UPDATE flows SET cp_started_at = ? WHERE id = ?',
   flow_finish: 'UPDATE flows SET stage = ?, key = ?, cp_token = NULL WHERE id = ?',
-  flow_purge: 'DELETE FROM flows WHERE created_at < ?',
+  flow_captcha: 'UPDATE flows SET stage = 1, cp_token = ? WHERE id = ? AND stage = 0 AND key IS NULL RETURNING id',
+  flow_begin_checkpoint: `UPDATE flows SET cp_started_at = coalesce(cp_started_at, ?1)
+    WHERE id = ?2 AND stage = ?3 AND cp_token IS ?4 AND key IS NULL RETURNING cp_token`,
+  flow_purge: `DELETE FROM flows WHERE created_at < ?1 AND (key IS NULL OR NOT EXISTS
+    (SELECT 1 FROM keys WHERE keys.key = flows.key AND expires_at > ?2 AND revoked = 0))`,
+  purge_proofs: 'DELETE FROM checkpoint_proofs WHERE created_at < ?',
+  admin_session_insert: 'INSERT INTO admin_sessions (id, expires_at) VALUES (?, ?)',
+  admin_session_get: 'SELECT id FROM admin_sessions WHERE id = ? AND expires_at > ?',
+  admin_session_delete: 'DELETE FROM admin_sessions WHERE id = ?',
+  admin_session_purge: 'DELETE FROM admin_sessions WHERE expires_at <= ?',
+  admin_login_attempt: `INSERT INTO admin_login_limits (ip_hash, expires_at, attempts) VALUES (?1, ?2, 1)
+    ON CONFLICT(ip_hash) DO UPDATE SET
+      attempts = CASE WHEN admin_login_limits.expires_at <= ?3 THEN 1 ELSE min(11, admin_login_limits.attempts + 1) END,
+      expires_at = CASE WHEN admin_login_limits.expires_at <= ?3 THEN excluded.expires_at ELSE admin_login_limits.expires_at END
+    RETURNING attempts, expires_at`,
+  admin_login_purge: 'DELETE FROM admin_login_limits WHERE expires_at <= ?',
   games_public: `SELECT id, name, status, features, sort FROM games WHERE status != 'hidden' ORDER BY sort, lower(name)`,
   games_admin: `SELECT id, name, place_ids, status, features, sort, version, updated_at, length(script) AS script_size
                 FROM games ORDER BY sort, lower(name)`,
   game_get: 'SELECT * FROM games WHERE id = ?',
   game_insert: `INSERT INTO games (name, place_ids, status, features, script, sort, updated_at)
                 VALUES (?, ?, ?, ?, ?, ?, ?) RETURNING id`,
-  game_update: `UPDATE games SET name = ?2, place_ids = ?3, status = ?4, features = ?5, sort = ?6, updated_at = ?7
+  game_update: `UPDATE games SET name = ?2, place_ids = ?3, status = ?4, features = ?5, sort = ?6, updated_at = ?7,
+                 script = coalesce(?8, script), version = version + (?8 IS NOT NULL)
                 WHERE id = ?1 RETURNING id`,
   game_set_script: 'UPDATE games SET script = ?2, version = version + 1, updated_at = ?3 WHERE id = ?1 RETURNING id, version',
   game_delete: 'DELETE FROM games WHERE id = ? RETURNING id',
@@ -111,11 +142,13 @@ const SQLITE_STATEMENTS = {
   changelog_delete: 'DELETE FROM changelog WHERE id = ? RETURNING id',
   settings_all: 'SELECT name, value FROM site_settings',
   setting_set: 'INSERT OR REPLACE INTO site_settings (name, value, updated_at) VALUES (?, ?, ?)',
-  load_add: `INSERT INTO loads (key, hwid, fp, game_id, place_id, ok, reason, ip_hash, created_at)
-             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-  loads_list: `SELECT l.id, l.key, l.hwid, l.fp, l.game_id, g.name AS game_name, l.place_id, l.ok, l.reason, l.created_at
+  load_add: `INSERT INTO loads (fp, game_id, place_id, ok, reason, ip_hash, created_at, key_id)
+             VALUES (?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10)`,
+  loads_list: `SELECT l.id, l.fp, l.game_id, g.name AS game_name, l.place_id, l.ok, l.reason, l.created_at,
+                      coalesce(l.key_id, k.id) AS key_id
                FROM loads l LEFT JOIN games g ON g.id = l.game_id
-               WHERE (?1 IS NULL OR l.key LIKE ?1 OR l.hwid LIKE ?1 OR l.fp LIKE ?1)
+               LEFT JOIN keys k ON k.key = l.key
+               WHERE (?1 IS NULL OR l.fp LIKE ?1)
                ORDER BY l.created_at DESC LIMIT ?2`,
   purge_loads: 'DELETE FROM loads WHERE created_at < ?',
 };
@@ -126,10 +159,48 @@ function sqliteAdapter(dbPath) {
   const db = new DatabaseSync(dbPath);
   db.exec('PRAGMA journal_mode = WAL;');
   db.exec(SCHEMA);
+  if (!db.prepare('PRAGMA table_info(loads)').all().some((column) => column.name === 'key_id')) {
+    db.exec('ALTER TABLE loads ADD COLUMN key_id INTEGER');
+  }
   const stmts = Object.fromEntries(Object.entries(SQLITE_STATEMENTS).map(([k, sql]) => [k, db.prepare(sql)]));
+  const finishCheckpoint = db.prepare('UPDATE flows SET stage = ?, key = ?, cp_token = ?, cp_started_at = NULL WHERE id = ?');
+  const recordProof = db.prepare('INSERT INTO checkpoint_proofs (id, created_at) VALUES (?, ?) ON CONFLICT DO NOTHING RETURNING id');
+
+  function completeCheckpoint([id, stage, token, startedAt, total, nextToken, key, time, duration, max, cutoff, proof]) {
+    db.exec('BEGIN IMMEDIATE');
+    try {
+      const flow = stmts.flow_get.get(id);
+      let status = 'stale';
+      if (flow && !flow.key && flow.stage === stage && flow.cp_token === token
+          && flow.cp_started_at === startedAt && flow.created_at >= cutoff) {
+        if (stage === total && stmts.bl_get.get(flow.hwid)) {
+          status = 'blacklisted';
+        } else if (stage === total && stmts.key_count_ip.get(flow.ip_hash, time - 86_400_000).n >= max) {
+          status = 'quota';
+        } else if (proof && !recordProof.get(proof, time)) {
+          status = 'bypass';
+        } else {
+          if (stage === total) {
+            stmts.key_insert.run(key, 'free', flow.hwid, null, time, duration, time, time + duration, flow.ip_hash);
+            stmts.event_add.run('key_issued', time);
+          }
+          finishCheckpoint.run(stage + 1, stage === total ? key : null, stage === total ? null : nextToken, id);
+          stmts.event_add.run('checkpoint_pass', time);
+          status = 'ok';
+        }
+      }
+      db.exec('COMMIT');
+      return [{ status }];
+    } catch (error) {
+      db.exec('ROLLBACK');
+      throw error;
+    }
+  }
+
   return {
     kind: 'sqlite',
     async q(name, args = []) {
+      if (name === 'flow_complete_checkpoint') return completeCheckpoint(args);
       const st = stmts[name];
       if (!st) throw new Error(`unknown query ${name}`);
       const a = args.map((x) => (typeof x === 'boolean' ? (x ? 1 : 0) : x === undefined ? null : x));
@@ -150,8 +221,8 @@ function supabaseAdapter({ url, apiKey, secret, fetchImpl = fetch }) {
         signal: AbortSignal.timeout(10_000),
       });
       if (!res.ok) {
-        const text = await res.text().catch(() => '');
-        throw new Error(`db ${name} failed: ${res.status} ${text.slice(0, 200)}`);
+        await res.body?.cancel().catch(() => {});
+        throw new Error(`db ${name} failed: ${res.status}`);
       }
       return res.json();
     },

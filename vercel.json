@@ -13,8 +13,17 @@
       "headers": [
         { "key": "X-Content-Type-Options", "value": "nosniff" },
         { "key": "Referrer-Policy", "value": "strict-origin-when-cross-origin" },
-        { "key": "X-Frame-Options", "value": "DENY" }
+        { "key": "X-Frame-Options", "value": "DENY" },
+        { "key": "Content-Security-Policy", "value": "default-src 'self'; script-src 'self' https://challenges.cloudflare.com; frame-src https://challenges.cloudflare.com; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; font-src https://fonts.gstatic.com; img-src 'self' data:; connect-src 'self'; base-uri 'none'; form-action 'self'; frame-ancestors 'none'" }
       ]
+    },
+    {
+      "source": "/getkey",
+      "headers": [{ "key": "Referrer-Policy", "value": "strict-origin" }]
+    },
+    {
+      "source": "/getkey.html",
+      "headers": [{ "key": "Referrer-Policy", "value": "strict-origin" }]
     }
   ]
 }

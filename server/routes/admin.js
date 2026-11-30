@@ -1,53 +1,78 @@
 'use strict';
 
 const express = require('express');
-const { sign, unsign, parseCookies, cookieHeader, safeEqual, isValidHwid } = require('../lib/security');
-const { rateLimit } = require('../lib/rateLimit');
+const { hmac, randomToken, parseCookies, cookieHeader, safeEqual, isValidHwid } = require('../lib/security');
 const { wrap } = require('../lib/wrap');
 
 const ADMIN_COOKIE = 'wk_admin';
 const ADMIN_TTL_SEC = 12 * 3600;
+const LOGIN_WINDOW_MS = 15 * 60_000;
 
-function adminRouter({ cfg, keys, content, now = () => Date.now() }) {
+function adminRouter({ db, cfg, keys, content, now = () => Date.now() }) {
   const r = express.Router();
-  // Large enough for a big obfuscated script (Vercel caps request bodies at 4.5 MB).
-  r.use(express.json({ limit: '4mb' }));
+  const json = express.json({ limit: '8kb' });
+  const scriptJson = express.json({ limit: '4mb' });
+  const secure = cfg.production || cfg.publicUrl.startsWith('https://');
+  r.use((req, res, next) => {
+    res.set('Cache-Control', 'private, no-store');
+    next();
+  });
 
-  const secure = cfg.publicUrl.startsWith('https://');
-
-  function isAdmin(req) {
-    const v = unsign(cfg.sessionSecret, parseCookies(req.headers.cookie)[ADMIN_COOKIE]);
-    if (!v || !v.startsWith('admin:')) return false;
-    return Number(v.slice(6)) > now();
+  function sessionId(token) {
+    return hmac(cfg.sessionSecret, JSON.stringify(['admin', cfg.adminPassword, token]));
   }
 
-  // Mutations must be JSON: blocks cross-site form posts (CSRF) on top of SameSite=Lax.
-  function requireAdmin(req, res, next) {
-    if (!isAdmin(req)) return res.status(401).json({ ok: false, error: 'unauthorized' });
-    if (req.method !== 'GET' && !req.is('application/json')) {
+  function requestSession(req) {
+    const token = parseCookies(req.headers.cookie)[ADMIN_COOKIE];
+    return typeof token === 'string' && /^[A-Za-z0-9_-]{43}$/.test(token) ? sessionId(token) : null;
+  }
+
+  async function isAdmin(req) {
+    const id = requestSession(req);
+    return Boolean(id && (await db.q('admin_session_get', [id, now()])).length);
+  }
+
+  function requireJson(req, res, next) {
+    if (['cross-site', 'same-site'].includes(req.get('Sec-Fetch-Site'))) {
+      return res.status(403).json({ ok: false, error: 'wrong_origin' });
+    }
+    if (!req.is('application/json')) {
       return res.status(415).json({ ok: false, error: 'json_required' });
     }
     next();
   }
 
-  r.post('/login', rateLimit({ windowMs: 15 * 60_000, max: 10, name: 'login' }), (req, res) => {
+  r.post('/login', requireJson, json, wrap(async (req, res) => {
     if (!cfg.adminPassword) return res.status(503).json({ ok: false, error: 'admin_disabled' });
+    const time = now();
+    const [window] = await db.q('admin_login_attempt', [req.ipHash, time + LOGIN_WINDOW_MS, time]);
+    if (Number(window.attempts) > 10) {
+      return res.set('Retry-After', String(Math.ceil((Number(window.expires_at) - time) / 1000)))
+        .status(429).json({ ok: false, error: 'rate_limited' });
+    }
     if (!safeEqual(String(req.body?.password || ''), cfg.adminPassword)) {
       return res.status(401).json({ ok: false, error: 'wrong_password' });
     }
-    const exp = now() + ADMIN_TTL_SEC * 1000;
-    res.setHeader('Set-Cookie', cookieHeader(ADMIN_COOKIE, sign(cfg.sessionSecret, `admin:${exp}`), { maxAgeSec: ADMIN_TTL_SEC, secure }));
+    const token = randomToken(32);
+    await db.q('admin_session_insert', [sessionId(token), time + ADMIN_TTL_SEC * 1000]);
+    res.setHeader('Set-Cookie', cookieHeader(ADMIN_COOKIE, token, { maxAgeSec: ADMIN_TTL_SEC, secure }));
     res.json({ ok: true });
-  });
+  }));
 
-  r.post('/logout', (req, res) => {
+  r.post('/logout', requireJson, wrap(async (req, res) => {
+    const id = requestSession(req);
+    if (id) await db.q('admin_session_delete', [id]);
     res.setHeader('Set-Cookie', cookieHeader(ADMIN_COOKIE, '', { maxAgeSec: 0, secure }));
     res.json({ ok: true });
-  });
+  }));
 
-  r.get('/me', (req, res) => res.json({ ok: true, admin: isAdmin(req) }));
+  r.get('/me', wrap(async (req, res) => res.json({ ok: true, admin: await isAdmin(req) })));
 
-  r.use(requireAdmin);
+  r.use(wrap(async (req, res, next) => {
+    if (!(await isAdmin(req))) return res.status(401).json({ ok: false, error: 'unauthorized' });
+    if (['GET', 'HEAD'].includes(req.method)) return next();
+    requireJson(req, res, next);
+  }));
 
   r.get('/stats', wrap(async (req, res) => res.json({ ok: true, ...(await keys.stats()) })));
 
@@ -72,7 +97,7 @@ function adminRouter({ cfg, keys, content, now = () => Date.now() }) {
       key_hours: s.keyHours, checkpoints: s.checkpoints, max_keys_per_ip: s.maxKeysPerIp, keys_enabled: s.keysEnabled ? '1' : '0',
     } });
   }));
-  r.put('/settings', wrap(async (req, res) => {
+  r.put('/settings', json, wrap(async (req, res) => {
     await content.saveSettings(req.body || {});
     res.json({ ok: true });
   }));
@@ -85,8 +110,8 @@ function adminRouter({ cfg, keys, content, now = () => Date.now() }) {
     res.setHeader('Cache-Control', 'no-store');
     res.json({ ok: true, game: g });
   }));
-  r.post('/games', wrap(async (req, res) => res.json({ ok: true, id: await content.createGame(req.body || {}) })));
-  r.put('/games/:id', wrap(async (req, res) => {
+  r.post('/games', scriptJson, wrap(async (req, res) => res.json({ ok: true, id: await content.createGame(req.body || {}) })));
+  r.put('/games/:id', scriptJson, wrap(async (req, res) => {
     const ok = await content.updateGame(req.params.id, req.body || {});
     res.status(ok ? 200 : 404).json({ ok });
   }));
@@ -97,7 +122,7 @@ function adminRouter({ cfg, keys, content, now = () => Date.now() }) {
 
   // ── changelog ──────────────────────────────────────────────────────
   r.get('/changelog', wrap(async (req, res) => res.json({ ok: true, entries: await content.changelog() })));
-  r.post('/changelog', wrap(async (req, res) => {
+  r.post('/changelog', json, wrap(async (req, res) => {
     await content.addChangelog(req.body || {});
     res.json({ ok: true });
   }));
@@ -108,20 +133,22 @@ function adminRouter({ cfg, keys, content, now = () => Date.now() }) {
 
   // ── script load log (leak tracing) ─────────────────────────────────
   r.get('/loads', wrap(async (req, res) => {
-    const search = String(req.query.search || '').trim().slice(0, 64);
+    const search = String(req.query.search || '').trim().toLowerCase();
+    if (search && !/^[0-9a-f]{1,12}$/.test(search)) return res.status(400).json({ ok: false, error: 'bad_fingerprint' });
     res.json({ ok: true, loads: await content.loads(search, 200) });
   }));
 
-  r.get('/keys', wrap(async (req, res) => {
-    const limit = Math.min(200, Math.max(1, Number(req.query.limit) || 50));
-    const offset = Math.max(0, Number(req.query.offset) || 0);
-    const type = ['free', 'premium', 'lifetime'].includes(req.query.type) ? req.query.type : '';
-    const status = ['active', 'expired', 'revoked'].includes(req.query.status) ? req.query.status : '';
-    const search = String(req.query.search || '').slice(0, 128);
+  r.post('/keys/search', json, wrap(async (req, res) => {
+    const body = req.body || {};
+    const limit = Math.min(200, Math.max(1, Number.parseInt(body.limit, 10) || 50));
+    const offset = Math.max(0, Number.parseInt(body.offset, 10) || 0);
+    const type = ['free', 'premium', 'lifetime'].includes(body.type) ? body.type : '';
+    const status = ['active', 'expired', 'revoked'].includes(body.status) ? body.status : '';
+    const search = String(body.search || '').slice(0, 128);
     res.json({ ok: true, ...await keys.list({ search, type, status, limit, offset }) });
   }));
 
-  r.post('/keys', wrap(async (req, res) => {
+  r.post('/keys', json, wrap(async (req, res) => {
     const type = req.body?.type === 'lifetime' ? 'lifetime' : 'premium';
     const count = Math.min(500, Math.max(1, Number(req.body?.count) || 1));
     const durationHours = type === 'lifetime' ? null : Math.min(24 * 3650, Math.max(1, Number(req.body?.durationHours) || 24 * 30));
@@ -129,24 +156,31 @@ function adminRouter({ cfg, keys, content, now = () => Date.now() }) {
     res.json({ ok: true, keys: await keys.createKeys({ type, durationHours, count, note }) });
   }));
 
-  r.post('/keys/:key/revoke', wrap(async (req, res) => {
-    const ok = await keys.setRevoked(req.params.key, req.body?.revoked !== false);
+  r.param('keyId', (req, res, next, value) => {
+    const id = /^\d+$/.test(value) ? Number(value) : 0;
+    if (!Number.isSafeInteger(id) || id < 1) return res.status(404).json({ ok: false, error: 'not_found' });
+    req.keyId = id;
+    next();
+  });
+
+  r.post('/keys/:keyId/revoke', json, wrap(async (req, res) => {
+    const ok = await keys.setRevoked(req.keyId, req.body?.revoked !== false);
     res.status(ok ? 200 : 404).json({ ok });
   }));
 
-  r.post('/keys/:key/reset-hwid', wrap(async (req, res) => {
-    const ok = await keys.resetHwid(req.params.key);
+  r.post('/keys/:keyId/reset-hwid', wrap(async (req, res) => {
+    const ok = await keys.resetHwid(req.keyId);
     res.status(ok ? 200 : 404).json({ ok });
   }));
 
-  r.delete('/keys/:key', wrap(async (req, res) => {
-    const ok = await keys.remove(req.params.key);
+  r.delete('/keys/:keyId', wrap(async (req, res) => {
+    const ok = await keys.remove(req.keyId);
     res.status(ok ? 200 : 404).json({ ok });
   }));
 
   r.get('/blacklist', wrap(async (req, res) => res.json({ ok: true, entries: await keys.blacklistList() })));
 
-  r.post('/blacklist', wrap(async (req, res) => {
+  r.post('/blacklist', json, wrap(async (req, res) => {
     const hwid = String(req.body?.hwid || '').trim();
     if (!isValidHwid(hwid)) return res.status(400).json({ ok: false, error: 'bad_hwid' });
     await keys.blacklistAdd(hwid, req.body?.reason ? String(req.body.reason).slice(0, 200) : null);
@@ -161,4 +195,9 @@ function adminRouter({ cfg, keys, content, now = () => Date.now() }) {
   return r;
 }
 
-module.exports = { adminRouter };
+async function purgeAdminState(db, now) {
+  await db.q('admin_session_purge', [now]);
+  await db.q('admin_login_purge', [now]);
+}
+
+module.exports = { adminRouter, purgeAdminState };
