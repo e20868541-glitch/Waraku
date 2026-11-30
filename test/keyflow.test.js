@@ -378,7 +378,11 @@ test('admin settings drive the site and the key flow', async () => {
     assert.equal(site.announcement, 'Hello');
     assert.deepEqual(site.executors[1], { name: 'Xeno', platform: 'Windows', status: 'partial' });
     assert.equal(site.checkpoints, 2);
-    assert.match((await t.req('/loader.lua', { raw: true }).then((r) => r.text())), /https:\/\/discord\.gg\/abc/);
+    const loader = await t.req('/loader.lua', { raw: true });
+    assert.equal(loader.status, 200);
+    assert.match(loader.headers.get('content-type'), /^text\/plain\b/);
+    assert.equal(loader.headers.get('content-disposition'), 'attachment; filename="loader.lua"');
+    assert.match(await loader.text(), /https:\/\/discord\.gg\/abc/);
 
     await t.req('/api/admin/changelog', { method: 'POST', body: { version: '1.0', date: '2026-11-30', changes: 'First\nSecond' } });
     assert.deepEqual((await t.req('/api/v1/site')).data.changelog[0].changes, ['First', 'Second']);

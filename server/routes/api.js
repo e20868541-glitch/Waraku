@@ -136,6 +136,7 @@ function apiRouter({ cfg, keys, content, rootDir, now = () => Date.now() }) {
   r.get('/loader.lua', wrap(async (req, res) => {
     const s = await content.settings();
     res.type('text/plain');
+    res.setHeader('Content-Disposition', 'attachment; filename="loader.lua"');
     res.setHeader('Cache-Control', 'public, max-age=0, s-maxage=60');
     res.send(loaderSrc.replaceAll('{{PUBLIC_URL}}', cfg.publicUrl).replaceAll('{{DISCORD_URL}}', s.discordUrl));
   }));
