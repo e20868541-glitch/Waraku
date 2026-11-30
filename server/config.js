@@ -36,8 +36,7 @@ function loadConfig(env = process.env) {
     dbSecret: env.WARAKU_DB_SECRET || '',
     // Only trust Cloudflare's client-IP header when the site really sits behind Cloudflare.
     behindCloudflare: env.BEHIND_CLOUDFLARE === '1',
-    // Lets the site run before Turnstile/Linkvertise are connected (captcha always passes,
-    // checkpoint is a local stand-in). Remove once real keys are set.
+    // Lets the hosted site start while the free-key flow is paused for setup.
     allowTestMode: env.ALLOW_TEST_MODE === '1',
     cronSecret: env.CRON_SECRET || '',
 
@@ -47,7 +46,9 @@ function loadConfig(env = process.env) {
 
     turnstileSiteKey: env.TURNSTILE_SITE_KEY || TURNSTILE_TEST_SITE_KEY,
     turnstileSecret: env.TURNSTILE_SECRET_KEY || TURNSTILE_TEST_SECRET,
-    turnstileTestMode: !env.TURNSTILE_SECRET_KEY,
+    turnstileTestMode: !env.TURNSTILE_SITE_KEY || !env.TURNSTILE_SECRET_KEY
+      || /^[123]x0{20}(?:AA|AB|BB|FF)$/.test(env.TURNSTILE_SITE_KEY)
+      || /^[123]x0{31}AA$/.test(env.TURNSTILE_SECRET_KEY),
 
     checkpoints: int(env.CHECKPOINTS, 1, 1, 5),
     linkvertiseUserId: (env.LINKVERTISE_USER_ID || '').trim(),
@@ -59,8 +60,11 @@ function loadConfig(env = process.env) {
     discordUrl: env.DISCORD_URL || '',
   };
 
-  // No Linkvertise configured → local simulated checkpoint (dev only).
+  // No Linkvertise configured → simulated checkpoint outside hosted production.
   cfg.linkvertiseDevMode = !cfg.linkvertiseUserId && cfg.linkvertiseLinks.length === 0;
+  cfg.testMode = cfg.turnstileTestMode || cfg.linkvertiseDevMode;
+  cfg.keyflowAvailable = (!production || !cfg.testMode)
+    && (cfg.linkvertiseDevMode || Boolean(cfg.linkvertiseApiToken));
 
   const problems = [];
   if (!cfg.sessionSecret) {
@@ -74,11 +78,10 @@ function loadConfig(env = process.env) {
     if (!cfg.adminPassword) problems.push('ADMIN_PASSWORD is required in production');
     if (!cfg.supabaseUrl && env.VERCEL) problems.push('SUPABASE_URL is required on Vercel (no persistent disk)');
     if (!cfg.allowTestMode) {
-      if (cfg.turnstileTestMode) problems.push('TURNSTILE_SECRET_KEY is required in production (or ALLOW_TEST_MODE=1)');
+      if (cfg.turnstileTestMode) problems.push('Live TURNSTILE_SITE_KEY and TURNSTILE_SECRET_KEY are required in production (or ALLOW_TEST_MODE=1)');
       if (cfg.linkvertiseDevMode) problems.push('LINKVERTISE_USER_ID or LINKVERTISE_LINKS is required in production (or ALLOW_TEST_MODE=1)');
     }
   }
-  cfg.testMode = cfg.turnstileTestMode || cfg.linkvertiseDevMode;
   if (!cfg.linkvertiseUserId && cfg.linkvertiseLinks.length > 0 && cfg.linkvertiseLinks.length < cfg.checkpoints) {
     problems.push(`CHECKPOINTS=${cfg.checkpoints} but only ${cfg.linkvertiseLinks.length} LINKVERTISE_LINKS given`);
   }

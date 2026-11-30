@@ -26,13 +26,15 @@ async function verifyTurnstile(cfg, token, ip, fetchImpl = fetch) {
  * URL; each hash is valid once and only for a real visit through the ad page.
  */
 async function verifyLinkvertiseHash(cfg, hash, fetchImpl = fetch) {
-  if (!cfg.linkvertiseApiToken) return true; // not configured → rely on timing + session checks
+  if (!cfg.linkvertiseApiToken) return false;
   if (typeof hash !== 'string' || !/^[A-Za-z0-9]{16,128}$/.test(hash)) return false;
   const url = `https://publisher.linkvertise.com/api/v1/anti_bypassing?token=${encodeURIComponent(cfg.linkvertiseApiToken)}&hash=${encodeURIComponent(hash)}`;
   try {
-    const res = await fetchImpl(url, { method: 'POST', signal: AbortSignal.timeout(8000) });
-    const text = (await res.text()).trim().toLowerCase();
-    return text === 'true' || text.includes('"status":true');
+    const res = await fetchImpl(url, { method: 'POST', redirect: 'error', signal: AbortSignal.timeout(8000) });
+    if (!res.ok) return false;
+    const text = (await res.text()).trim();
+    if (text.toLowerCase() === 'true') return true;
+    return JSON.parse(text)?.status === true;
   } catch {
     return false;
   }

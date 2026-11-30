@@ -9,6 +9,11 @@ const { wrap } = require('../lib/wrap');
 const FLOW_COOKIE = 'wk_flow';
 const FLOW_TTL_MS = 30 * 60 * 1000;
 
+function privateFlowResponse(req, res, next) {
+  res.set({ 'Cache-Control': 'private, no-store', 'Referrer-Policy': 'no-referrer' });
+  next();
+}
+
 function maskHwid(h) {
   if (!h) return '';
   return h.length <= 10 ? h : `${h.slice(0, 6)}…${h.slice(-4)}`;
@@ -23,6 +28,7 @@ function maskHwid(h) {
 function keyflowRouter({ db, cfg, keys, content, fetchImpl, now = () => Date.now() }) {
   const r = express.Router();
   const api = express.Router();
+  api.use(privateFlowResponse);
   api.use(express.json({ limit: '8kb' }));
   api.use(rateLimit({ windowMs: 60_000, max: 40, name: 'flow' }));
 
@@ -71,7 +77,7 @@ function keyflowRouter({ db, cfg, keys, content, fetchImpl, now = () => Date.now
 
     let flow = await readFlow(req);
     if (!flow || flow.hwid !== hwid || flow.key) {
-      if (!st.keysEnabled) return res.status(503).json({ ok: false, error: 'keys_paused' });
+      if (!cfg.keyflowAvailable || !st.keysEnabled) return res.status(503).json({ ok: false, error: 'keys_paused' });
       if ((await keys.ipQuotaLeft(req.ipHash, st.maxKeysPerIp)) <= 0) return res.status(429).json({ ok: false, error: 'quota' });
       const id = randomToken(24);
       await db.q('flow_insert', [id, hwid, req.ipHash, now()]);
@@ -92,6 +98,7 @@ function keyflowRouter({ db, cfg, keys, content, fetchImpl, now = () => Date.now
     const flow = await readFlow(req);
     if (!flow) return res.status(404).json({ ok: false, error: 'no_flow' });
     if (flow.stage !== 0) return res.json(await stateOf(flow));
+    if (!cfg.keyflowAvailable) return res.status(503).json({ ok: false, error: 'keys_paused' });
     const ok = await verifyTurnstile(cfg, req.body?.token, req.ip, fetchImpl);
     if (!ok) return res.status(400).json({ ok: false, error: 'captcha_failed' });
     await db.q('flow_advance', [1, randomToken(18), flow.id]);
@@ -105,6 +112,7 @@ function keyflowRouter({ db, cfg, keys, content, fetchImpl, now = () => Date.now
     if (!flow) return res.status(404).json({ ok: false, error: 'no_flow' });
     const { checkpoints: total } = await content.settings();
     if (flow.stage < 1 || flow.stage > total || flow.key) return res.status(409).json({ ok: false, error: 'wrong_stage' });
+    if (!cfg.keyflowAvailable) return res.status(503).json({ ok: false, error: 'keys_paused' });
     await db.q('flow_start_cp', [now(), flow.id]);
     res.json({ ok: true, url: linkvertiseUrl(cfg, flow.stage, flow.cp_token) });
   }));
@@ -112,11 +120,17 @@ function keyflowRouter({ db, cfg, keys, content, fetchImpl, now = () => Date.now
   r.use('/api/flow', api);
 
   // ── Linkvertise returns here ────────────────────────────────────────
-  r.get('/getkey/callback', rateLimit({ windowMs: 60_000, max: 20, name: 'cb' }), wrap(async (req, res) => {
+  r.get('/getkey/callback', privateFlowResponse, (req, res, next) => {
+    if (req.method !== 'GET') return res.set('Allow', 'GET').sendStatus(405);
+    const purpose = `${req.get('Sec-Purpose') || ''} ${req.get('Purpose') || ''}`;
+    if (/\bprefetch\b/i.test(purpose)) return res.sendStatus(204);
+    next();
+  }, rateLimit({ windowMs: 60_000, max: 20, name: 'cb' }), wrap(async (req, res) => {
     const fail = (code) => res.redirect(302, `/getkey?error=${code}`);
     const flow = await readFlow(req);
     if (!flow) return fail('session_expired');
     if (flow.key) return res.redirect(302, '/getkey');
+    if (!cfg.keyflowAvailable) return fail('keys_paused');
     const st = await content.settings();
     const total = st.checkpoints;
     if (flow.stage < 1 || flow.stage > total || !flow.cp_started_at) return fail('bypass');
@@ -149,7 +163,7 @@ function keyflowRouter({ db, cfg, keys, content, fetchImpl, now = () => Date.now
   }));
 
   // ── Simulated Linkvertise page (only without Linkvertise config) ────
-  if (cfg.linkvertiseDevMode) {
+  if (cfg.linkvertiseDevMode && !cfg.production) {
     r.get('/getkey/dev-checkpoint', (req, res) => {
       const target = String(req.query.target || '');
       if (!target.startsWith(cfg.publicUrl + '/getkey/callback')) return res.status(400).send('bad target');

@@ -9,23 +9,23 @@ const { createApp } = require('../server/index');
 const HWID = 'A1B2C3D4-E5F6-7890-ABCD-EF0123456789';
 
 /** Boots the app on a random port with a fake clock and fake external APIs. */
-async function boot(envOverrides = {}, { turnstileOk = true, lvOk = true } = {}) {
+async function boot(envOverrides = {}, { turnstileOk = true, lvBody = 'TRUE', lvHttpOk = true } = {}) {
   const cfg = loadConfig({ SESSION_SECRET: 'test', ADMIN_PASSWORD: 'pw', LINKVERTISE_MIN_SECONDS: '10', ...envOverrides });
   let clock = 1_800_000_000_000;
   const fakeFetch = async (url) => {
     if (String(url).includes('turnstile')) return { json: async () => ({ success: turnstileOk }) };
-    if (String(url).includes('anti_bypassing')) return { text: async () => (lvOk ? 'TRUE' : 'FALSE') };
+    if (String(url).includes('anti_bypassing')) return { ok: lvHttpOk, text: async () => lvBody };
     throw new Error('unexpected fetch ' + url);
   };
   const app = createApp({ cfg, db: sqliteAdapter(':memory:'), fetchImpl: fakeFetch, now: () => clock });
   const server = await new Promise((r) => { const s = app.listen(0, () => r(s)); });
   const base = `http://127.0.0.1:${server.address().port}`;
   let cookie = '';
-  const req = async (path, { method = 'GET', body, raw } = {}) => {
+  const req = async (path, { method = 'GET', body, raw, headers } = {}) => {
     const res = await fetch(base + path, {
       method,
       redirect: 'manual',
-      headers: { ...(body ? { 'content-type': 'application/json' } : {}), ...(cookie ? { cookie } : {}) },
+      headers: { ...(body ? { 'content-type': 'application/json' } : {}), ...(cookie ? { cookie } : {}), ...headers },
       body: body ? JSON.stringify(body) : undefined,
     });
     const set = res.headers.get('set-cookie');
@@ -144,20 +144,71 @@ test('failed captcha does not advance', async () => {
   }
 });
 
-test('Linkvertise anti-bypass hash is checked when a token is configured', async () => {
-  const t = await boot({ LINKVERTISE_USER_ID: '123456', LINKVERTISE_API_TOKEN: 'tok', PUBLIC_URL: 'http://x' }, { lvOk: false });
-  try {
+for (const [label, lvBody, lvHttpOk, accepted] of [
+  ['plain approval', 'TRUE', true, true],
+  ['JSON approval', '{"status": true}', true, true],
+  ['rejection', 'FALSE', true, false],
+  ['nested status', '{"error":{"status":true}}', true, false],
+  ['HTTP error', 'TRUE', false, false],
+]) {
+  test(`Linkvertise response: ${label}`, async (ctx) => {
+    const t = await boot({
+      NODE_ENV: 'production', TURNSTILE_SITE_KEY: 'live-site-key', TURNSTILE_SECRET_KEY: 'live-secret-key',
+      LINKVERTISE_USER_ID: '123456', LINKVERTISE_API_TOKEN: 'tok', PUBLIC_URL: 'http://x',
+    }, { lvBody, lvHttpOk });
+    ctx.after(t.close);
     await t.req('/api/flow/start', { method: 'POST', body: { hwid: HWID } });
     await t.req('/api/flow/captcha', { method: 'POST', body: { token: 'x' } });
     const go = await t.req('/api/flow/checkpoint', { method: 'POST', body: {} });
     assert.match(go.data.url, /^https:\/\/link-to\.net\/123456\/\d+\/dynamic\?r=/);
     const target = new URL(Buffer.from(new URL(go.data.url).searchParams.get('r'), 'base64').toString());
     t.advance(20_000);
-    const cb = await t.req(target.pathname + target.search + '&hash=abcdefabcdefabcdef12', { raw: true });
-    assert.equal(cb.headers.get('location'), '/getkey?error=bypass');
-  } finally {
-    t.close();
-  }
+    const path = target.pathname + target.search + '&hash=abcdefabcdefabcdef12';
+    const cb = await t.req(path, { raw: true });
+    assert.equal(cb.headers.get('location'), accepted ? '/getkey' : '/getkey?error=bypass');
+    assert.equal((await t.req('/api/flow/state')).data.stage, accepted ? 'done' : 'checkpoint');
+  });
+}
+
+for (const [label, overrides] of [
+  ['real checkpoints without API token', { LINKVERTISE_USER_ID: '123456' }],
+  ['hosted test mode', { NODE_ENV: 'production', ALLOW_TEST_MODE: '1' }],
+  ['hosted Turnstile with an explicit test secret', {
+    NODE_ENV: 'production', ALLOW_TEST_MODE: '1', LINKVERTISE_USER_ID: '123456', LINKVERTISE_API_TOKEN: 'tok',
+    TURNSTILE_SITE_KEY: 'live-site-key', TURNSTILE_SECRET_KEY: '1x0000000000000000000000000000000AA',
+  }],
+]) {
+  test(`issuing new keys is paused in ${label}`, async (ctx) => {
+    const t = await boot(overrides);
+    ctx.after(t.close);
+    const r = await t.req('/api/flow/start', { method: 'POST', body: { hwid: HWID } });
+    assert.equal(r.status, 503);
+    assert.equal(r.data.error, 'keys_paused');
+    assert.equal((await t.req('/', { raw: true })).status, 200);
+    assert.equal((await t.req('/getkey/dev-checkpoint', { raw: true })).status, 404);
+  });
+}
+
+test('callback link previews cannot consume a checkpoint and flow responses are private', async (ctx) => {
+  const t = await boot();
+  ctx.after(t.close);
+  const start = await t.req('/api/flow/start', { method: 'POST', body: { hwid: HWID }, raw: true });
+  assert.equal(start.headers.get('cache-control'), 'private, no-store');
+  await t.req('/api/flow/captcha', { method: 'POST', body: { token: 'x' } });
+  const go = await t.req('/api/flow/checkpoint', { method: 'POST', body: {} });
+  const target = new URL(new URL(go.data.url, 'http://x').searchParams.get('target'));
+  const path = target.pathname + target.search;
+  t.advance(20_000);
+  const head = await t.req(path, { method: 'HEAD', raw: true });
+  assert.equal(head.status, 405);
+  const prefetch = await t.req(path, { headers: { 'Sec-Purpose': 'prefetch;prerender' }, raw: true });
+  assert.equal(prefetch.status, 204);
+  assert.equal((await t.req('/api/flow/state')).data.stage, 'checkpoint');
+  const cb = await t.req(path, { raw: true });
+  assert.equal(cb.headers.get('location'), '/getkey');
+  assert.equal(cb.headers.get('cache-control'), 'private, no-store');
+  assert.equal(cb.headers.get('referrer-policy'), 'no-referrer');
+  assert.equal((await t.req('/api/flow/state')).data.stage, 'done');
 });
 
 test('blacklisted HWID cannot start or validate', async () => {

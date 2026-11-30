@@ -10,7 +10,7 @@
    - есть подписанная cookie-сессия, она живёт 30 минут и привязана к IP;
    - для динамических ссылок совпадает одноразовый токен чекпоинта;
    - прошло не меньше `LINKVERTISE_MIN_SECONDS` секунд;
-   - `?hash=` проходит проверку **Linkvertise Anti-Bypassing API** (если задан `LINKVERTISE_API_TOKEN`).
+   - `?hash=` подтверждён сервером через **Linkvertise Anti-Bypassing API**. Для реальных чекпоинтов нужен `LINKVERTISE_API_TOKEN`.
 4. Выдаётся ключ вида `WARAKU-XXXX-XXXX-XXXX-XXXX` на `KEY_DURATION_HOURS` (24 ч), **привязанный к HWID**. Если у устройства уже есть действующий ключ, сайт показывает его, а не выдаёт новый.
 5. Лоадер проверяет ключ через `GET /api/v1/key/validate?key=&hwid=` и сохраняет его в `WarakuHub/key.txt`.
 
@@ -27,7 +27,7 @@ npm start              # http://localhost:3000
 npm test
 ```
 
-Без настроек сайт работает в режиме разработки: Turnstile использует тестовые ключи Cloudflare, а Linkvertise заменён локальной страницей-заглушкой. С `NODE_ENV=production` сервер не запустится, пока не заданы `SESSION_SECRET`, `ADMIN_PASSWORD`, `TURNSTILE_SECRET_KEY` и Linkvertise.
+Без настроек сайт работает в режиме разработки: Turnstile использует тестовые ключи Cloudflare, а Linkvertise заменён локальной страницей-заглушкой. В продакшене для запуска нужны `SESSION_SECRET`, `ADMIN_PASSWORD` и рабочие настройки Turnstile и Linkvertise, если только явно не включён `ALLOW_TEST_MODE=1`.
 
 ## Хостинг: Vercel + Supabase
 
@@ -36,7 +36,7 @@ npm test
 - Миграции: `supabase/migrations/`. После их применения запишите хеш секрета:
   `insert into waraku.settings values ('secret_sha256', encode(sha256('<WARAKU_DB_SECRET>'::bytea), 'hex'));`
 
-Переменные окружения Vercel: `SUPABASE_URL`, `SUPABASE_PUBLISHABLE_KEY`, `WARAKU_DB_SECRET`, `SESSION_SECRET`, `ADMIN_PASSWORD`, `CRON_SECRET`, плюс ключи Turnstile и Linkvertise. Пока ключей Turnstile/Linkvertise нет, сайт работает с `ALLOW_TEST_MODE=1`: капча всегда проходит, а вместо Linkvertise открывается тестовая страница. Уберите этот флаг, как только добавите настоящие ключи.
+Переменные окружения Vercel: `SUPABASE_URL`, `SUPABASE_PUBLISHABLE_KEY`, `WARAKU_DB_SECRET`, `SESSION_SECRET`, `ADMIN_PASSWORD`, `CRON_SECRET`, плюс ключи Turnstile и Linkvertise. Флаг `ALLOW_TEST_MODE=1` позволяет запустить сайт до подключения сервисов. Выдача новых бесплатных ключей на Vercel приостановлена, пока не заданы рабочие ключи Turnstile, ссылки Linkvertise и `LINKVERTISE_API_TOKEN`. Тестовый чекпоинт доступен при локальной разработке.
 
 ## Настройка сервисов
 
