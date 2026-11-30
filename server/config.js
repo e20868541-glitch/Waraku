@@ -45,6 +45,16 @@ function loadConfig(env = process.env) {
     keyDurationHours: int(env.KEY_DURATION_HOURS, 24, 1, 24 * 365),
     maxKeysPerIpPerDay: int(env.MAX_KEYS_PER_IP_PER_DAY, 4, 1, 1000),
 
+    // Script delivery hardening.
+    // A script is fetched in two steps: the loader asks for a single-use token
+    // (key + HWID in a POST body, never in a shareable URL), then exchanges it
+    // for the code within this window. A sniffed token is useless after it.
+    scriptTokenTtlSeconds: int(env.SCRIPT_TOKEN_TTL_SECONDS, 45, 5, 300),
+    // One key can pull at most this many scripts / distinct games per hour.
+    // Stops a single leaked key from vacuuming the whole catalog.
+    scriptMaxPerKeyPerHour: int(env.SCRIPT_MAX_PER_KEY_PER_HOUR, 40, 1, 100000),
+    scriptMaxDistinctPerKeyPerHour: int(env.SCRIPT_MAX_DISTINCT_PER_KEY_PER_HOUR, 8, 1, 10000),
+
     turnstileSiteKey: env.TURNSTILE_SITE_KEY || TURNSTILE_TEST_SITE_KEY,
     turnstileSecret: env.TURNSTILE_SECRET_KEY || TURNSTILE_TEST_SECRET,
     turnstileTestMode: !env.TURNSTILE_SECRET_KEY,

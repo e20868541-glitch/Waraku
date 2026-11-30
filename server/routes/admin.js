@@ -8,7 +8,7 @@ const { wrap } = require('../lib/wrap');
 const ADMIN_COOKIE = 'wk_admin';
 const ADMIN_TTL_SEC = 12 * 3600;
 
-function adminRouter({ cfg, keys, content, now = () => Date.now() }) {
+function adminRouter({ db, cfg, keys, content, now = () => Date.now() }) {
   const r = express.Router();
   // Large enough for a big obfuscated script (Vercel caps request bodies at 4.5 MB).
   r.use(express.json({ limit: '4mb' }));
@@ -30,7 +30,7 @@ function adminRouter({ cfg, keys, content, now = () => Date.now() }) {
     next();
   }
 
-  r.post('/login', rateLimit({ windowMs: 15 * 60_000, max: 10, name: 'login' }), (req, res) => {
+  r.post('/login', rateLimit({ db, now, windowMs: 15 * 60_000, max: 10, name: 'login' }), (req, res) => {
     if (!cfg.adminPassword) return res.status(503).json({ ok: false, error: 'admin_disabled' });
     if (!safeEqual(String(req.body?.password || ''), cfg.adminPassword)) {
       return res.status(401).json({ ok: false, error: 'wrong_password' });

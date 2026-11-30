@@ -2,26 +2,21 @@
     Waraku Hub — loader with key system
     loadstring(game:HttpGet("{{PUBLIC_URL}}/loader.lua"))()
 
-    Flow:
-      1. Build a stable HWID for this device.
-      2. Try the saved key (WarakuHub/key.txt) against /api/v1/key/validate.
-      3. Otherwise show the key window: "Copy link" puts
-         {{PUBLIC_URL}}/getkey?hwid=<HWID> on the clipboard.
-      4. A valid key loads the script for this game from
-         /api/v1/script (key + HWID + PlaceId). Scripts never sit at a
-         public URL, and every served copy carries a license tag.
+    Key and HWID are sent only inside POST request bodies, never in a URL, and a
+    script is fetched in two steps: a single-use token is requested, then spent
+    for the code. Scripts never sit at a public URL; every served copy carries a
+    license tag. This header and all comments are stripped from the served copy.
 ]]
 
-local API        = "{{PUBLIC_URL}}"
-local DISCORD    = "{{DISCORD_URL}}"
-local KEY_FILE   = "WarakuHub/key.txt"
+local API      = "{{PUBLIC_URL}}"
+local DISCORD  = "{{DISCORD_URL}}"
+local KEY_FILE = "WarakuHub/key.txt"
 
 local Players      = game:GetService("Players")
 local HttpService  = game:GetService("HttpService")
 local TweenService = game:GetService("TweenService")
 local CoreGui      = game:GetService("CoreGui")
 
--- ── executor compatibility ────────────────────────────────────────────
 local httpRequest = (syn and syn.request) or (http and http.request) or http_request or request
 local setClip     = setclipboard or toclipboard or (Clipboard and Clipboard.set)
 local hasFs       = typeof(writefile) == "function" and typeof(readfile) == "function" and typeof(isfile) == "function"
@@ -41,20 +36,37 @@ local function urlEncode(s)
     return (tostring(s):gsub("[^%w%-_%.~]", function(c) return string.format("%%%02X", string.byte(c)) end))
 end
 
-local function httpGet(url)
+local function httpJson(method, url, payload)
+    local body = payload and HttpService:JSONEncode(payload) or nil
     if httpRequest then
-        local ok, res = pcall(httpRequest, { Url = url, Method = "GET" })
-        if ok and res then return res.Body end
+        local ok, res = pcall(httpRequest, {
+            Url = url,
+            Method = method,
+            Headers = { ["Content-Type"] = "application/json" },
+            Body = body,
+        })
+        if ok and res and res.Body then return res.Body end
     end
-    local ok, body = pcall(game.HttpGet, game, url)
-    return ok and body or nil
+    if method == "GET" then
+        local ok, b = pcall(game.HttpGet, game, url)
+        return ok and b or nil
+    end
+    local ok, b = pcall(function()
+        return HttpService:PostAsync(url, body or "", Enum.HttpContentType.ApplicationJson)
+    end)
+    return ok and b or nil
+end
+
+local function decode(body)
+    if type(body) ~= "string" then return nil end
+    local ok, data = pcall(HttpService.JSONDecode, HttpService, body)
+    if ok and type(data) == "table" then return data end
+    return nil
 end
 
 local function validate(key, hwid)
-    local body = httpGet(API .. "/api/v1/key/validate?key=" .. urlEncode(key) .. "&hwid=" .. urlEncode(hwid))
-    if not body then return false, "Can't reach the key server" end
-    local ok, data = pcall(HttpService.JSONDecode, HttpService, body)
-    if not ok or type(data) ~= "table" then return false, "Bad server response" end
+    local data = decode(httpJson("POST", API .. "/api/v1/key/validate", { key = key, hwid = hwid }))
+    if not data then return false, "Can't reach the key server" end
     return data.valid == true, data.message or data.status, data
 end
 
@@ -81,8 +93,11 @@ end
 
 local function launchHub(key, info)
     getgenv().WarakuHub = { key = key, expiresAt = info and info.expiresAt }
-    local url = API .. "/api/v1/script?key=" .. urlEncode(key) .. "&hwid=" .. urlEncode(getHwid()) .. "&place=" .. tostring(game.PlaceId)
-    local body = httpGet(url)
+    local hwid = getHwid()
+    local ch = decode(httpJson("POST", API .. "/api/v1/script/challenge", { key = key, hwid = hwid, place = tostring(game.PlaceId) }))
+    if not ch then return notify("Can't reach the script server.") end
+    if type(ch.token) ~= "string" then return notify(ch.message or "Script is not available.") end
+    local body = httpJson("POST", API .. "/api/v1/script", { token = ch.token })
     if type(body) ~= "string" then return notify("Can't reach the script server.") end
     local status, rest = body:match("^%-%-WARAKU:(%u+)%s?([^\n]*)")
     if status ~= "OK" then return notify(rest ~= "" and rest or "Script is not available.") end
@@ -94,7 +109,6 @@ end
 local HWID = getHwid()
 local LINK = API .. "/getkey?hwid=" .. urlEncode(HWID)
 
--- Saved key still valid → skip the UI.
 local saved = loadSavedKey()
 if saved and saved ~= "" then
     local ok, _, data = validate(saved, HWID)

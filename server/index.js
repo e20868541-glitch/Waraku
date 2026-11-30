@@ -50,8 +50,8 @@ function createApp({ cfg = loadConfig(), db, fetchImpl = fetch, now = () => Date
   });
 
   app.use(keyflowRouter({ db, cfg, keys, content, fetchImpl, now }));
-  app.use(apiRouter({ cfg, keys, content, rootDir: ROOT, now }));
-  app.use('/api/admin', adminRouter({ cfg, keys, content, now }));
+  app.use(apiRouter({ db, cfg, keys, content, rootDir: ROOT, now }));
+  app.use('/api/admin', adminRouter({ db, cfg, keys, content, now }));
 
   // Daily housekeeping (Vercel Cron calls this with Authorization: Bearer $CRON_SECRET).
   app.get('/api/cron/cleanup', wrap(async (req, res) => {

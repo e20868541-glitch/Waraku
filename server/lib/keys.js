@@ -177,6 +177,9 @@ function createKeyStore(db, cfg, now = () => Date.now()) {
       await db.q('purge_keys', [now() - 7 * DAY]);
       await db.q('purge_events', [now() - 30 * DAY]);
       await db.q('purge_loads', [now() - 30 * DAY]);
+      // Short-lived rows: clear anything already past its window / expiry.
+      await db.q('rl_purge', [now()]);
+      await db.q('token_purge', [now()]);
     },
   };
 }

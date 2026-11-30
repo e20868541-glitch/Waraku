@@ -40,6 +40,13 @@ CREATE TABLE IF NOT EXISTS loads (
   id INTEGER PRIMARY KEY AUTOINCREMENT, key TEXT, hwid TEXT, fp TEXT, game_id INTEGER, place_id TEXT,
   ok INTEGER NOT NULL, reason TEXT, ip_hash TEXT, created_at INTEGER NOT NULL);
 CREATE INDEX IF NOT EXISTS idx_loads_created ON loads(created_at);
+CREATE INDEX IF NOT EXISTS idx_loads_key ON loads(key, ok, created_at);
+CREATE TABLE IF NOT EXISTS ratelimit (bucket TEXT PRIMARY KEY, n INTEGER NOT NULL, reset_at INTEGER NOT NULL);
+CREATE INDEX IF NOT EXISTS idx_ratelimit_reset ON ratelimit(reset_at);
+CREATE TABLE IF NOT EXISTS script_tokens (
+  token TEXT PRIMARY KEY, key TEXT NOT NULL, hwid TEXT NOT NULL, place TEXT,
+  ip_hash TEXT, created_at INTEGER NOT NULL, expires_at INTEGER NOT NULL, used INTEGER NOT NULL DEFAULT 0);
+CREATE INDEX IF NOT EXISTS idx_script_tokens_expires ON script_tokens(expires_at);
 `;
 
 const LIST_WHERE = `
@@ -118,6 +125,23 @@ const SQLITE_STATEMENTS = {
                WHERE (?1 IS NULL OR l.key LIKE ?1 OR l.hwid LIKE ?1 OR l.fp LIKE ?1)
                ORDER BY l.created_at DESC LIMIT ?2`,
   purge_loads: 'DELETE FROM loads WHERE created_at < ?',
+  loads_key_recent: 'SELECT COUNT(*) AS n FROM loads WHERE key = ?1 AND ok = 1 AND created_at > ?2',
+  loads_key_distinct: 'SELECT COUNT(DISTINCT game_id) AS n FROM loads WHERE key = ?1 AND ok = 1 AND created_at > ?2',
+  loads_key_has_game: 'SELECT COUNT(*) AS n FROM loads WHERE key = ?1 AND game_id = ?2 AND ok = 1 AND created_at > ?3',
+  // Distributed rate limiter: one atomic upsert per request, works across serverless instances.
+  rl_hit: `INSERT INTO ratelimit (bucket, n, reset_at) VALUES (?1, 1, ?2 + ?3)
+           ON CONFLICT(bucket) DO UPDATE SET
+             n = CASE WHEN ratelimit.reset_at <= ?2 THEN 1 ELSE ratelimit.n + 1 END,
+             reset_at = CASE WHEN ratelimit.reset_at <= ?2 THEN ?2 + ?3 ELSE ratelimit.reset_at END
+           RETURNING n, reset_at`,
+  rl_purge: 'DELETE FROM ratelimit WHERE reset_at < ?',
+  // Single-use script tokens: issued at /script/challenge, spent at /script.
+  token_insert: `INSERT INTO script_tokens (token, key, hwid, place, ip_hash, created_at, expires_at)
+                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)`,
+  token_consume: `UPDATE script_tokens SET used = 1
+                  WHERE token = ?1 AND used = 0 AND expires_at > ?2
+                  RETURNING key, hwid, place, ip_hash`,
+  token_purge: 'DELETE FROM script_tokens WHERE expires_at < ?',
 };
 
 function sqliteAdapter(dbPath) {

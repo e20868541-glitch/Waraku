@@ -24,7 +24,7 @@ function keyflowRouter({ db, cfg, keys, content, fetchImpl, now = () => Date.now
   const r = express.Router();
   const api = express.Router();
   api.use(express.json({ limit: '8kb' }));
-  api.use(rateLimit({ windowMs: 60_000, max: 40, name: 'flow' }));
+  api.use(rateLimit({ db, now, windowMs: 60_000, max: 40, name: 'flow' }));
 
   const getFlow = async (id) => (await db.q('flow_get', [id]))[0] || null;
 
@@ -112,7 +112,7 @@ function keyflowRouter({ db, cfg, keys, content, fetchImpl, now = () => Date.now
   r.use('/api/flow', api);
 
   // ── Linkvertise returns here ────────────────────────────────────────
-  r.get('/getkey/callback', rateLimit({ windowMs: 60_000, max: 20, name: 'cb' }), wrap(async (req, res) => {
+  r.get('/getkey/callback', rateLimit({ db, now, windowMs: 60_000, max: 20, name: 'cb' }), wrap(async (req, res) => {
     const fail = (code) => res.redirect(302, `/getkey?error=${code}`);
     const flow = await readFlow(req);
     if (!flow) return fail('session_expired');

@@ -251,9 +251,14 @@ async function adminLogin(t) {
   assert.equal(r.data.ok, true);
 }
 
+// Two-step delivery: get a single-use token, then spend it for the code.
 const scriptReq = async (t, key, hwid, place) => {
-  const r = await t.req(`/api/v1/script?key=${key}&hwid=${hwid}&place=${place}`, { raw: true });
-  return { status: r.status, text: await r.text(), cache: r.headers.get('cache-control') };
+  const ch = await t.req('/api/v1/script/challenge', { method: 'POST', body: { key, hwid, place } });
+  if (!ch.data.ok) {
+    return { status: ch.status, text: `--WARAKU:ERR ${ch.data.message || ch.data.status}\n`, cache: 'no-store', token: null };
+  }
+  const r = await t.req('/api/v1/script', { method: 'POST', body: { token: ch.data.token }, raw: true });
+  return { status: r.status, text: await r.text(), cache: r.headers.get('cache-control'), token: ch.data.token };
 };
 
 test('scripts are only served to a valid key, watermarked and logged', async () => {
@@ -342,6 +347,104 @@ test('admin settings drive the site and the key flow', async () => {
     t.clearCookie();
     const s = await t.req('/api/flow/start', { method: 'POST', body: { hwid: 'NEW-DEVICE-00001' } });
     assert.equal(s.data.error, 'keys_paused');
+  } finally {
+    t.close();
+  }
+});
+
+// ── script-delivery hardening ──────────────────────────────────────────
+test('script tokens are single-use, bound, and the old URL is retired', async () => {
+  const t = await boot();
+  try {
+    const { key } = await runFlow(t);
+    await adminLogin(t);
+    await t.req('/api/admin/games', { method: 'POST', body: { name: 'G', placeIds: '111', status: 'working', script: 'print("ok")' } });
+
+    // a forged token (right shape, never issued) is refused
+    let r = await t.req('/api/v1/script', { method: 'POST', body: { token: 'x'.repeat(40) }, raw: true });
+    assert.equal(r.status, 403);
+    assert.match(await r.text(), /^--WARAKU:ERR/);
+
+    // a real token works exactly once
+    const ch = await t.req('/api/v1/script/challenge', { method: 'POST', body: { key, hwid: HWID, place: '111' } });
+    assert.equal(ch.data.ok, true);
+    assert.match(ch.data.token, /^[A-Za-z0-9_-]{16,}$/);
+    r = await t.req('/api/v1/script', { method: 'POST', body: { token: ch.data.token }, raw: true });
+    assert.equal(r.status, 200);
+    assert.match(await r.text(), /print\("ok"\)/);
+    const again = await t.req('/api/v1/script', { method: 'POST', body: { token: ch.data.token }, raw: true });
+    assert.equal(again.status, 403); // already spent
+
+    // a wrong key never even gets a token
+    const bad = await t.req('/api/v1/script/challenge', { method: 'POST', body: { key: 'WARAKU-FAKE-FAKE-FAKE-FAKE', hwid: HWID, place: '111' } });
+    assert.equal(bad.status, 403);
+    assert.equal(bad.data.token, undefined);
+
+    // the legacy key-in-URL endpoint is gone
+    const old = await t.req(`/api/v1/script?key=${key}&hwid=${HWID}&place=111`, { raw: true });
+    assert.equal(old.status, 410);
+  } finally {
+    t.close();
+  }
+});
+
+test('per-key cap stops one leaked key from draining the catalog', async () => {
+  const t = await boot({ SCRIPT_MAX_PER_KEY_PER_HOUR: '2' });
+  try {
+    const { key } = await runFlow(t);
+    await adminLogin(t);
+    await t.req('/api/admin/games', { method: 'POST', body: { name: 'U', placeIds: '*', script: 'print(1)' } });
+    assert.equal((await scriptReq(t, key, HWID, '1')).status, 200);
+    assert.equal((await scriptReq(t, key, HWID, '2')).status, 200);
+    const third = await scriptReq(t, key, HWID, '3');
+    assert.equal(third.status, 429);
+    assert.match(third.text, /Too many script loads/);
+  } finally {
+    t.close();
+  }
+});
+
+test('distinct-games cap blocks enumeration but allows reloading a served game', async () => {
+  const t = await boot({ SCRIPT_MAX_DISTINCT_PER_KEY_PER_HOUR: '2' });
+  try {
+    const { key } = await runFlow(t);
+    await adminLogin(t);
+    for (const n of ['10', '20', '30']) {
+      await t.req('/api/admin/games', { method: 'POST', body: { name: 'G' + n, placeIds: n, script: `print(${n})` } });
+    }
+    assert.equal((await scriptReq(t, key, HWID, '10')).status, 200); // 1 distinct
+    assert.equal((await scriptReq(t, key, HWID, '20')).status, 200); // 2 distinct
+    assert.equal((await scriptReq(t, key, HWID, '10')).status, 200); // already served → allowed
+    const fresh = await scriptReq(t, key, HWID, '30');               // 3rd new game → blocked
+    assert.equal(fresh.status, 429);
+    assert.match(fresh.text, /Too many different scripts/);
+  } finally {
+    t.close();
+  }
+});
+
+test('rate limit is enforced per window (DB-backed, survives new instances)', async () => {
+  const t = await boot();
+  try {
+    const { key } = await runFlow(t);
+    let last;
+    for (let i = 0; i < 31; i++) {
+      last = await t.req('/api/v1/script/challenge', { method: 'POST', body: { key, hwid: HWID, place: '1' } });
+    }
+    assert.equal(last.status, 429); // challenge window is 30/min
+  } finally {
+    t.close();
+  }
+});
+
+test('served loader is stripped of comments and uses the token endpoint', async () => {
+  const t = await boot();
+  try {
+    const src = await t.req('/loader.lua', { raw: true }).then((r) => r.text());
+    assert.equal(src.includes('--[['), false);                                   // block header gone
+    assert.ok(src.split('\n').every((l) => !l.trimStart().startsWith('--')));    // no comment lines left
+    assert.match(src, /api\/v1\/script\/challenge/);                             // new two-step protocol
+    assert.equal(src.includes('/api/v1/script?key='), false);                    // no key-in-URL anywhere
   } finally {
     t.close();
   }
