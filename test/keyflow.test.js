@@ -401,3 +401,23 @@ test('admin settings drive the site and the key flow', async () => {
     t.close();
   }
 });
+
+test('opening the loader URL as a web page redirects to Waraku', async (ctx) => {
+  const t = await boot();
+  ctx.after(t.close);
+  const page = await t.req('/loader.lua', {
+    raw: true,
+    headers: { Accept: 'text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8' },
+  });
+  assert.equal(page.status, 302);
+  assert.equal(page.headers.get('location'), '/');
+  assert.equal(page.headers.get('content-disposition'), null);
+  assert.equal(page.headers.get('cache-control'), 'no-store');
+  assert.match(page.headers.get('vary'), /\bAccept\b/);
+
+  const loader = await t.req('/loader.lua', { raw: true, headers: { Accept: '*/*' } });
+  assert.equal(loader.status, 200);
+  assert.equal(loader.headers.get('content-disposition'), 'attachment; filename="loader.lua"');
+  assert.equal(loader.headers.get('cache-control'), 'no-store');
+  assert.match(loader.headers.get('vary'), /\bAccept\b/);
+});
