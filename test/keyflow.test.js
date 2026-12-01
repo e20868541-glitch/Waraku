@@ -311,7 +311,7 @@ async function adminLogin(t) {
 }
 
 const scriptReq = async (t, key, hwid, place) => {
-  const r = await t.req('/api/v1/script', { method: 'POST', body: { key, hwid, place }, raw: true });
+  const r = await t.req('/api/v1/script', { method: 'POST', body: { key, hwid, place, protocol: 2 }, raw: true });
   return { status: r.status, text: await r.text(), cache: r.headers.get('cache-control') };
 };
 

@@ -83,21 +83,103 @@ local function getZeninUi()
     return zenin
 end
 
+local function decodeJson(body)
+    if type(body) ~= "string" then return nil end
+    local ok, data = pcall(HttpService.JSONDecode, HttpService, body)
+    if ok and type(data) == "table" then return data end
+end
+
+local function getImageAsset(name, data)
+    local import = getcustomasset or getsynasset
+    if type(import) ~= "function" or type(writefile) ~= "function"
+        or type(makefolder) ~= "function" or type(isfolder) ~= "function" then return nil end
+    if type(data) ~= "string" or data:sub(1, 8) ~= "\137PNG\r\n\26\n" then return nil end
+    local path = "Waraku/runtime-assets"
+    local ok, asset = pcall(function()
+        if not isfolder("Waraku") then makefolder("Waraku") end
+        if not isfolder(path) then makefolder(path) end
+        local file = path .. "/" .. name
+        writefile(file, data)
+        return import(file)
+    end)
+    if ok and type(asset) == "string" and asset ~= "" then return asset end
+end
+
 local HWID = getHwid()
 local function launchHub(key, expiresAt)
-    getgenv().WarakuHub = { expiresAt = expiresAt, discord = DISCORD }
-    local access = { key = key, hwid = HWID, place = tostring(game.PlaceId) }
-    local body = postJson("/api/v1/script", access)
+    local requestedAt = os.clock()
+    local body = postJson("/api/v1/script", { key = key, hwid = HWID, place = tostring(game.PlaceId), protocol = 2 })
     if type(body) ~= "string" then return notify("Can't reach the script server.") end
-    local status, rest = body:match("^%-%-WARAKU:(%u+)%s?([^\n]*)")
-    if status ~= "OK" then return notify(rest and rest ~= "" and rest or "Script is not available.") end
+    local status, message = body:match("^%-%-WARAKU:(%u+) *([^\n]*)")
+    if status ~= "OK" then return notify(message and message ~= "" and message or "Script is not available.") end
+    local token, ttl = body:match("^%-%-WARAKU:OK\n%-%-WARAKU:SESSION ([%w_.-]+) (%d+)\n")
+    ttl = tonumber(ttl)
+    if not ttl or ttl <= 0 or ttl > 40000 then return notify("The server did not authorize this session.") end
+
+    local deadline = requestedAt + ttl / 1000
+    local running, onStop = true, nil
+    local runtime = {}
+    local function stop(reason)
+        if not running then return end
+        running = false
+        if onStop then pcall(onStop) end
+        if reason then notify(reason) end
+    end
+    function runtime.isActive()
+        return running and os.clock() < deadline
+    end
+    function runtime.onStop(callback)
+        if not runtime.isActive() then callback(); return end
+        onStop = callback
+    end
+    function runtime.close()
+        running = false
+        onStop = nil
+    end
+    local function fetchAsset(name)
+        if not runtime.isActive() or type(name) ~= "string"
+            or not name:match("^[a-z0-9][a-z0-9_-]*%.[a-z]+$") then return nil end
+        local data = postJson("/api/v1/assets/" .. name, { token = token, hwid = HWID })
+        if runtime.isActive() then return data end
+    end
+    function runtime.image(name)
+        return getImageAsset(name, fetchAsset(name))
+    end
+
     local fn, err = loadstring(body)
     if not fn then return notify("Script failed to compile: " .. tostring(err)) end
-    local function fetchAsset(name)
-        if type(name) ~= "string" or not name:match("^[a-z0-9][a-z0-9_-]*%.[a-z]+$") then return nil end
-        return postJson("/api/v1/assets/" .. name, access)
-    end
-    task.spawn(fn, getZeninUi(), fetchAsset)
+    if not runtime.isActive() then return stop("Session expired before launch.") end
+
+    task.spawn(function()
+        while running do
+            task.wait(0.5)
+            if running and not runtime.isActive() then stop("Server session expired.") end
+        end
+    end)
+    task.spawn(function()
+        while running do
+            task.wait(10)
+            if not running then return end
+            local started = os.clock()
+            local session = decodeJson(postJson("/api/v1/session", { token = token, hwid = HWID }))
+            if not running then return end
+            local remaining = session and tonumber(session.ttl)
+            if not runtime.isActive() or not (session and session.ok and type(session.token) == "string"
+                and remaining and remaining > 0 and remaining <= 40000 and os.clock() < started + remaining / 1000) then
+                return stop("Lost contact with the server, or the session was revoked.")
+            end
+            token, deadline = session.token, started + remaining / 1000
+        end
+    end)
+
+    getgenv().WarakuHub = { expiresAt = expiresAt, discord = DISCORD }
+    local ok, runError = pcall(fn, getZeninUi(), fetchAsset, runtime)
+    if not ok then stop("Waraku failed to start: " .. tostring(runError)) end
+end
+
+local bootstrap = decodeJson(postJson("/api/v1/bootstrap", {}))
+if not (bootstrap and bootstrap.ok and bootstrap.protocol == 2) then
+    return notify("Waraku server is unavailable.")
 end
 
 local LINK = API .. "/getkey#hwid=" .. urlEncode(HWID)
@@ -127,5 +209,5 @@ local accepted, info = ui.KeySystem({
         local expires = data and tonumber(data.expiresAt)
         return true, expires and math.floor(expires / 1000)
     end,
-}, { GuiName = "WarakuHub", Theme = "Dark" })
+}, { GuiName = "WarakuHub", Theme = "Dark", Accent = Color3.fromRGB(255, 255, 255) })
 if accepted and info then launchHub(info.Key, info.Expires and info.Expires * 1000) end

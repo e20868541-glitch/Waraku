@@ -160,6 +160,19 @@ const SQLITE_STATEMENTS = {
                  AND EXISTS (SELECT 1 FROM keys k WHERE k.key = ?3 AND k.hwid = ?4
                    AND k.revoked = 0 AND k.activated_at IS NOT NULL AND (k.expires_at IS NULL OR k.expires_at > ?5))
                  AND NOT EXISTS (SELECT 1 FROM blacklist b WHERE b.hwid = ?4)`,
+  runtime_access: `WITH selected_game AS (
+      SELECT id, version, status FROM games
+      WHERE status != 'hidden' AND (place_ids = '*' OR (',' || replace(place_ids, ' ', '') || ',') LIKE ('%,' || ?1 || ',%'))
+      ORDER BY (place_ids = '*'), sort LIMIT 1
+    )
+    SELECT k.expires_at, f.mime, f.data
+    FROM selected_game g CROSS JOIN keys k
+    LEFT JOIN assets f ON f.game_id = g.id AND f.slug = ?7 AND f.enabled = 1
+    WHERE g.id = ?2 AND g.version = ?3 AND g.status = 'working'
+      AND k.id = ?4 AND k.hwid = ?5 AND k.revoked = 0 AND k.activated_at IS NOT NULL
+      AND (k.expires_at IS NULL OR k.expires_at > ?6)
+      AND NOT EXISTS (SELECT 1 FROM blacklist b WHERE b.hwid = ?5)
+      AND (?7 IS NULL OR f.slug IS NOT NULL)`,
   changelog_list: 'SELECT id, version, date, changes FROM changelog ORDER BY date DESC, created_at DESC LIMIT 50',
   changelog_insert: 'INSERT INTO changelog (version, date, changes, created_at) VALUES (?, ?, ?, ?)',
   changelog_delete: 'DELETE FROM changelog WHERE id = ? RETURNING id',
@@ -237,7 +250,9 @@ function supabaseAdapter({ url, apiKey, secret, fetchImpl = fetch }) {
   return {
     kind: 'supabase',
     async q(name, args = []) {
-      const gateway = name.startsWith('asset_') ? 'waraku_asset_q' : 'waraku_q';
+      let gateway = 'waraku_q';
+      if (name.startsWith('asset_')) gateway = 'waraku_asset_q';
+      if (name === 'runtime_access') gateway = 'waraku_runtime_q';
       const res = await fetchImpl(endpoint + gateway, {
         method: 'POST',
         headers: { apikey: apiKey, authorization: `Bearer ${apiKey}`, 'content-type': 'application/json' },

@@ -7,6 +7,7 @@ const { isValidHwid } = require('../lib/security');
 const { rateLimit } = require('../lib/rateLimit');
 const { wrap } = require('../lib/wrap');
 const { ASSET_PATH, sendAsset } = require('../lib/assets');
+const { createLeases } = require('../lib/leases');
 
 const MESSAGES = {
   valid: 'Key is valid',
@@ -25,6 +26,7 @@ function escapeLuaString(value) {
 /** Public API consumed by the Lua loader and the landing page. */
 function apiRouter({ db, cfg, keys, content, rootDir, now = () => Date.now() }) {
   const r = express.Router();
+  const leases = createLeases(cfg.sessionSecret);
 
   const loadstring = `loadstring(game:HttpGet("${cfg.publicUrl}/loader.lua"))()`;
 
@@ -65,7 +67,10 @@ function apiRouter({ db, cfg, keys, content, rootDir, now = () => Date.now() }) 
       res.status(status).send(`--WARAKU:ERR ${message}\n`);
     };
 
-    if (!key || !isValidHwid(hwid)) return deny(400, 'Key and device are required');
+    if (src.protocol !== 2) {
+      return res.status(426).send('--WARAKU:ERR Reload Waraku using the current loader.\n');
+    }
+    if (!key || !isValidHwid(hwid) || !placeId) return deny(400, 'Key, device and place are required');
     const v = await keys.validate(key, hwid);
     if (v.status !== 'valid') return deny(403, MESSAGES[v.status] || 'Key is not valid');
 
@@ -74,10 +79,15 @@ function apiRouter({ db, cfg, keys, content, rootDir, now = () => Date.now() }) 
     if (game.status === 'updating') return deny(503, `${game.name} is being updated, try again later`, { gameId: game.id });
     if (!game.script.trim()) return deny(503, `${game.name} has no script yet`, { gameId: game.id });
 
+    const session = leases.issue({
+      keyId: Number(v.key.id), keyExpiresAt: v.key.expires_at,
+      gameId: Number(game.id), version: Number(game.version), place: placeId, hwid,
+    }, now());
+    if (!session) return deny(403, 'Key is not valid');
     const fp = content.fingerprint(key);
     await content.logLoad({ fp, keyId: v.key.id, gameId: game.id, placeId, ok: true, ipHash: req.ipHash });
     res.send(
-      `--WARAKU:OK\n` +
+      `--WARAKU:OK\n--WARAKU:SESSION ${session.token} ${session.ttl}\n` +
       `-- Waraku Hub | ${game.name} v${game.version} | license ${fp}\n` +
       `-- Every copy carries the license tag of the key that loaded it.\n` +
       `local __WARAKU_LICENSE = "${fp}"\n` +
@@ -106,23 +116,44 @@ function apiRouter({ db, cfg, keys, content, rootDir, now = () => Date.now() }) 
   v1.use(rateLimit({ windowMs: 60_000, max: 60, name: 'api' }));
   const postOnly = (req, res) => res.set({ 'Cache-Control': 'no-store', Allow: 'POST' })
     .status(405).json({ ok: false, error: 'post_required' });
+  v1.get('/bootstrap', postOnly);
+  v1.post('/bootstrap', (req, res) => {
+    res.set('Cache-Control', 'no-store').json({ ok: true, protocol: 2 });
+  });
   v1.get('/key/validate', postOnly);
   v1.post('/key/validate', validate);
   v1.get('/script', postOnly);
   v1.post('/script', rateLimit({ windowMs: 60_000, max: 15, name: 'script' }), script);
 
+  async function runtimeAccess(req, slug = null) {
+    const { token, hwid } = req.body || {};
+    const time = now();
+    const scope = isValidHwid(hwid) && leases.verify(token, hwid, time);
+    if (!scope) return null;
+    const [access] = await db.q('runtime_access', [
+      scope.place, scope.gameId, scope.version, scope.keyId, hwid, time, slug,
+    ]);
+    return access ? { scope, access } : null;
+  }
+
+  v1.get('/session', postOnly);
+  v1.post('/session', wrap(async (req, res) => {
+    res.set('Cache-Control', 'private, no-store');
+    const runtime = await runtimeAccess(req);
+    if (!runtime) return res.status(403).json({ ok: false, error: 'session_unavailable' });
+    const refreshed = leases.issue({ ...runtime.scope, keyExpiresAt: runtime.access.expires_at }, now());
+    if (!refreshed) return res.status(403).json({ ok: false, error: 'session_unavailable' });
+    res.json({ ok: true, ...refreshed });
+  }));
+
   v1.get('/assets/:slug', postOnly);
   v1.post('/assets/:slug', rateLimit({ windowMs: 60_000, max: 30, name: 'assets' }), wrap(async (req, res) => {
     res.set('Cache-Control', 'private, no-store');
-    const { key, hwid, src } = readKeyHwid(req);
-    const place = String(src.place || '');
     const { slug } = req.params;
-    if (!key || !isValidHwid(hwid) || !/^\d{1,20}$/.test(place) || !ASSET_PATH.test(slug)) {
-      return res.status(400).json({ ok: false, error: 'bad_request' });
-    }
-    const [asset] = await db.q('asset_read', [place, slug, key, hwid, now()]);
-    if (!asset) return res.status(404).json({ ok: false, error: 'not_found' });
-    sendAsset(res, asset, slug);
+    if (!ASSET_PATH.test(slug)) return res.status(400).json({ ok: false, error: 'bad_request' });
+    const runtime = await runtimeAccess(req, slug);
+    if (!runtime) return res.status(404).json({ ok: false, error: 'not_found' });
+    sendAsset(res, runtime.access, slug);
   }));
 
   v1.get('/key/link', postOnly);
