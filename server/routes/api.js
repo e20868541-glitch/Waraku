@@ -189,6 +189,7 @@ function apiRouter({ db, cfg, keys, content, rootDir, now = () => Date.now() }) 
   // Loader with this site's URL baked in. Holds no secrets: scripts come from /api/v1/script.
   const loaderSrc = fs.readFileSync(path.join(rootDir, 'lua', 'loader.lua'), 'utf8');
   const zeninSrc = fs.readFileSync(path.join(rootDir, 'lua', 'ZeninUi.lua'), 'utf8');
+  const iconsSrc = fs.readFileSync(path.join(rootDir, 'lua', 'LucideIcons.lua'), 'utf8');
   r.get('/loader.lua', wrap(async (req, res) => {
     res.vary('Accept');
     res.setHeader('Cache-Control', 'no-store');
@@ -199,6 +200,7 @@ function apiRouter({ db, cfg, keys, content, rootDir, now = () => Date.now() }) 
     res.setHeader('Content-Disposition', 'attachment; filename="loader.lua"');
     res.send(loaderSrc.replaceAll('{{PUBLIC_URL}}', () => escapeLuaString(cfg.publicUrl))
       .replaceAll('{{DISCORD_URL}}', () => escapeLuaString(s.discordUrl))
+      .replace('-- WARAKU_ICONS_BODY', () => iconsSrc)
       .replace('-- ZENIN_UI_BODY', () => zeninSrc));
   }));
 

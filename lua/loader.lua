@@ -73,13 +73,17 @@ local function notify(text)
     warn("[Waraku Hub] " .. text)
 end
 
-local function buildZeninUi()
+local function buildLucideIcons()
+-- WARAKU_ICONS_BODY
+end
+
+local function buildZeninUi(WarakuBundledIcons)
 -- ZENIN_UI_BODY
 end
 
 local zenin
 local function getZeninUi()
-    if not zenin then zenin = buildZeninUi() end
+    if not zenin then zenin = buildZeninUi(buildLucideIcons()) end
     return zenin
 end
 

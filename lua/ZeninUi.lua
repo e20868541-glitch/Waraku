@@ -5,8 +5,6 @@ local Library = {
 	Options = {},
 	Themes = {},
 	ThemeOrder = {},
-	IconsUrl = "https://raw.githubusercontent.com/egor5050/Zenin-Library/refs/heads/main/Icons/Icons",
-	IconsCache = "zenin_lucide_icons.lua",
 	ConfigFolder = nil,
 	GuiName = "ZeninUI",
 	ActiveWindow = nil,
@@ -364,44 +362,8 @@ AddTheme("Light", {
 	WmDetailIcon = rgb(90, 90, 100),
 })
 
-local Icons, IconsTried
-
 local function LoadIcons()
-	if IconsTried then return Icons end
-	IconsTried = true
-	local function Parse(src)
-		if type(src) ~= "string" or #src < 200 or not loadstring then return nil end
-		local fn = loadstring(src)
-		if not fn then return nil end
-		local ok, res = pcall(fn)
-		if ok and type(res) == "table" and type(res["48px"]) == "table" then return res end
-		return nil
-	end
-	local function Download(url)
-		local ok, res = pcall(function() return game:HttpGet(url) end)
-		if ok and type(res) == "string" and #res > 200 then return res end
-		local req = (syn and syn.request) or (http and http.request) or http_request or request
-		if req then
-			local ok2, r = pcall(req, {Url = url, Method = "GET"})
-			if ok2 and type(r) == "table" and type(r.Body) == "string" then return r.Body end
-		end
-		return nil
-	end
-	local cached
-	if isfile and readfile then
-		local ok, data = pcall(function()
-			if isfile(Library.IconsCache) then return readfile(Library.IconsCache) end
-			return nil
-		end)
-		if ok then cached = data end
-	end
-	Icons = Parse(cached)
-	if not Icons then
-		local src = Download(Library.IconsUrl)
-		Icons = Parse(src)
-		if Icons and writefile then pcall(writefile, Library.IconsCache, src) end
-	end
-	return Icons
+	return WarakuBundledIcons
 end
 
 local function IsImage(s)
