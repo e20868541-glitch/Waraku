@@ -33,6 +33,11 @@ CREATE TABLE IF NOT EXISTS games (
   id INTEGER PRIMARY KEY AUTOINCREMENT, name TEXT NOT NULL, place_ids TEXT NOT NULL DEFAULT '',
   status TEXT NOT NULL DEFAULT 'working', features TEXT NOT NULL DEFAULT '', script TEXT NOT NULL DEFAULT '',
   version INTEGER NOT NULL DEFAULT 1, sort INTEGER NOT NULL DEFAULT 0, updated_at INTEGER NOT NULL);
+CREATE TABLE IF NOT EXISTS assets (
+  game_id INTEGER NOT NULL REFERENCES games(id) ON DELETE CASCADE,
+  slug TEXT NOT NULL, mime TEXT NOT NULL, data TEXT NOT NULL,
+  sha256 TEXT NOT NULL, size INTEGER NOT NULL, enabled INTEGER NOT NULL DEFAULT 1, updated_at INTEGER NOT NULL,
+  PRIMARY KEY (game_id, slug));
 CREATE TABLE IF NOT EXISTS changelog (
   id INTEGER PRIMARY KEY AUTOINCREMENT, version TEXT NOT NULL, date TEXT NOT NULL, changes TEXT NOT NULL, created_at INTEGER NOT NULL);
 CREATE TABLE IF NOT EXISTS site_settings (name TEXT PRIMARY KEY, value TEXT NOT NULL, updated_at INTEGER NOT NULL);
@@ -137,6 +142,24 @@ const SQLITE_STATEMENTS = {
                    WHERE status != 'hidden'
                      AND (place_ids = '*' OR (',' || replace(place_ids, ' ', '') || ',') LIKE ('%,' || ?1 || ',%'))
                    ORDER BY (place_ids = '*'), sort LIMIT 1`,
+  asset_list: `SELECT g.name AS game_name, f.game_id, f.slug, f.mime, f.size, f.sha256, f.enabled, f.updated_at
+               FROM assets f JOIN games g ON g.id = f.game_id ORDER BY f.game_id, f.slug`,
+  asset_put: `INSERT INTO assets (game_id, slug, mime, data, sha256, size, updated_at)
+              SELECT id, ?2, ?3, ?4, ?5, ?6, ?7 FROM games WHERE id = ?1
+              ON CONFLICT(game_id, slug) DO UPDATE SET mime = excluded.mime, data = excluded.data,
+                sha256 = excluded.sha256, size = excluded.size, updated_at = excluded.updated_at
+              RETURNING game_id, slug, sha256, enabled`,
+  asset_enabled: 'UPDATE assets SET enabled = ?3, updated_at = ?4 WHERE game_id = ?1 AND slug = ?2 RETURNING slug',
+  asset_admin_read: 'SELECT mime, data FROM assets WHERE game_id = ? AND slug = ?',
+  asset_read: `SELECT f.mime, f.data FROM assets f JOIN (
+                 SELECT id, status FROM games
+                 WHERE status != 'hidden' AND (place_ids = '*' OR (',' || replace(place_ids, ' ', '') || ',') LIKE ('%,' || ?1 || ',%'))
+                 ORDER BY (place_ids = '*'), sort LIMIT 1
+               ) g ON g.id = f.game_id AND g.status = 'working'
+               WHERE f.slug = ?2 AND f.enabled = 1
+                 AND EXISTS (SELECT 1 FROM keys k WHERE k.key = ?3 AND k.hwid = ?4
+                   AND k.revoked = 0 AND k.activated_at IS NOT NULL AND (k.expires_at IS NULL OR k.expires_at > ?5))
+                 AND NOT EXISTS (SELECT 1 FROM blacklist b WHERE b.hwid = ?4)`,
   changelog_list: 'SELECT id, version, date, changes FROM changelog ORDER BY date DESC, created_at DESC LIMIT 50',
   changelog_insert: 'INSERT INTO changelog (version, date, changes, created_at) VALUES (?, ?, ?, ?)',
   changelog_delete: 'DELETE FROM changelog WHERE id = ? RETURNING id',
@@ -157,7 +180,7 @@ function sqliteAdapter(dbPath) {
   const { DatabaseSync } = require('node:sqlite');
   if (dbPath !== ':memory:') fs.mkdirSync(path.dirname(path.resolve(dbPath)), { recursive: true });
   const db = new DatabaseSync(dbPath);
-  db.exec('PRAGMA journal_mode = WAL;');
+  db.exec('PRAGMA journal_mode = WAL; PRAGMA foreign_keys = ON;');
   db.exec(SCHEMA);
   if (!db.prepare('PRAGMA table_info(loads)').all().some((column) => column.name === 'key_id')) {
     db.exec('ALTER TABLE loads ADD COLUMN key_id INTEGER');
@@ -210,11 +233,12 @@ function sqliteAdapter(dbPath) {
 }
 
 function supabaseAdapter({ url, apiKey, secret, fetchImpl = fetch }) {
-  const endpoint = `${url.replace(/\/+$/, '')}/rest/v1/rpc/waraku_q`;
+  const endpoint = `${url.replace(/\/+$/, '')}/rest/v1/rpc/`;
   return {
     kind: 'supabase',
     async q(name, args = []) {
-      const res = await fetchImpl(endpoint, {
+      const gateway = name.startsWith('asset_') ? 'waraku_asset_q' : 'waraku_q';
+      const res = await fetchImpl(endpoint + gateway, {
         method: 'POST',
         headers: { apikey: apiKey, authorization: `Bearer ${apiKey}`, 'content-type': 'application/json' },
         body: JSON.stringify({ p_secret: secret, p_name: name, p_args: args.map((x) => (x === undefined ? null : x)) }),

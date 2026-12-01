@@ -4,13 +4,14 @@
   const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
   const nf = new Intl.NumberFormat('ru');
   const df = new Intl.DateTimeFormat('ru', { dateStyle: 'short', timeStyle: 'short' });
-  const TABS = ['overview', 'games', 'keys', 'changelog', 'loads', 'blacklist', 'settings'];
+  const TABS = ['overview', 'games', 'assets', 'keys', 'changelog', 'loads', 'blacklist', 'settings'];
   const STATUS = { working: 'Работает', updating: 'Обновляется', hidden: 'Скрыта' };
   const ERRORS = {
     name_required: 'Укажите название игры.',
     bad_url: 'Ссылка должна начинаться с https://',
     version_and_changes_required: 'Укажите версию и хотя бы один пункт.',
     too_large: 'Скрипт слишком большой: максимум около 4 МБ.',
+    invalid_asset: 'Проверьте имя и формат файла. Максимальный размер — 1 МБ.',
     bad_hwid: 'Неверный формат HWID.',
   };
 
@@ -253,7 +254,40 @@
     ].map(([k, v]) => `<dt>${esc(k)}</dt><dd>${esc(v)}</dd>`).join('');
   }
 
-  const LOADERS = { overview: loadOverview, games: loadGames, keys: loadKeys, changelog: loadChangelog, loads: loadLoads, blacklist: loadBlacklist, settings: loadSettings };
+  let currentAssets = [];
+  async function loadAssets() {
+    const [files, games] = await Promise.all([api('/assets'), api('/games')]);
+    if (!files.ok || !games.ok) return;
+    const select = $('#asset-game');
+    const chosen = select.value;
+    select.replaceChildren(...games.games.map((game) => new Option(game.name, String(game.id))));
+    if (games.games.some((game) => String(game.id) === chosen)) select.value = chosen;
+    currentAssets = files.assets;
+    $('#assets-body').innerHTML = currentAssets.length ? currentAssets.map((asset, index) => {
+      const file = esc(asset.slug);
+      const url = '/api/admin/assets/' + Number(asset.game_id) + '/' + encodeURIComponent(asset.slug);
+      return `<tr>
+        <td><code>${file}</code></td><td>${esc(asset.game_name)}</td><td>${fmtSize(Number(asset.size))}</td>
+        <td>${asset.enabled ? 'По ключу' : 'Выключен'}</td>
+        <td class="actions">
+          <button type="button" class="btn btn-sm" data-asset-copy="${index}">Имя</button>
+          <a class="btn btn-sm" href="${url}" download>Скачать</a>
+          <button type="button" class="btn btn-sm" data-asset-toggle="${index}">${asset.enabled ? 'Выключить' : 'Включить'}</button>
+        </td>
+      </tr>`;
+    }).join('') : empty(5, 'Ассетов пока нет.');
+  }
+
+  function fileBase64(file) {
+    return new Promise((resolve, reject) => {
+      const reader = new FileReader();
+      reader.onload = () => resolve(reader.result.split(',', 2)[1]);
+      reader.onerror = reject;
+      reader.readAsDataURL(file);
+    });
+  }
+
+  const LOADERS = { overview: loadOverview, games: loadGames, assets: loadAssets, keys: loadKeys, changelog: loadChangelog, loads: loadLoads, blacklist: loadBlacklist, settings: loadSettings };
 
   // ── wiring ───────────────────────────────────────────────────────────
   document.addEventListener('DOMContentLoaded', async () => {
@@ -305,6 +339,54 @@
       if (editingId == null || !confirm('Удалить игру вместе со скриптом? Это нельзя отменить.')) return;
       const r = await api(`/games/${editingId}`, 'DELETE');
       if (r.ok) { toast('Игра удалена'); closeEditor(); loadGames(); }
+    });
+
+    $('#asset-file').addEventListener('change', () => {
+      const file = $('#asset-file').files[0];
+      if (file) $('#asset-slug').value = file.name.toLowerCase().replace(/[^a-z0-9_.-]/g, '-');
+    });
+    $('#asset-upload').addEventListener('submit', async (e) => {
+      e.preventDefault();
+      const file = $('#asset-file').files[0];
+      const slug = $('#asset-slug').value.trim().toLowerCase();
+      const game = Number($('#asset-game').value);
+      if (!file || file.size > 1048576 || !/^[a-z0-9][a-z0-9_-]{0,62}\.(png|jpe?g|webp)$/.test(slug)) {
+        return toast(ERRORS.invalid_asset);
+      }
+      if (currentAssets.some((asset) => Number(asset.game_id) === game && asset.slug === slug)
+          && !confirm('Заменить файл ' + slug + '?')) return;
+      const button = e.submitter;
+      if (button) button.disabled = true;
+      try {
+        const data = await fileBase64(file);
+        const result = await api('/assets/' + game + '/' + encodeURIComponent(slug), 'PUT', { data });
+        if (result.ok) {
+          $('#asset-file').value = '';
+          $('#asset-slug').value = '';
+          toast('Файл сохранён');
+          await loadAssets();
+        }
+      } catch {
+        toast('Не удалось загрузить файл');
+      } finally {
+        if (button) button.disabled = false;
+      }
+    });
+    $('#assets-body').addEventListener('click', async (e) => {
+      const button = e.target.closest('button');
+      if (!button) return;
+      const asset = currentAssets[Number(button.dataset.assetCopy ?? button.dataset.assetToggle)];
+      if (!asset) return;
+      if (button.dataset.assetCopy !== undefined) return copyText(asset.slug);
+      button.disabled = true;
+      try {
+        const result = await api('/assets/' + Number(asset.game_id) + '/' + encodeURIComponent(asset.slug), 'PATCH', {
+          enabled: !asset.enabled,
+        });
+        if (result.ok) await loadAssets();
+      } finally {
+        button.disabled = false;
+      }
     });
 
     // keys

@@ -49,7 +49,7 @@ function createApp({ cfg = loadConfig(), db, fetchImpl = fetch, now = () => Date
   });
 
   app.use(keyflowRouter({ db, cfg, keys, content, fetchImpl, now }));
-  app.use(apiRouter({ cfg, keys, content, rootDir: ROOT, now }));
+  app.use(apiRouter({ db, cfg, keys, content, rootDir: ROOT, now }));
   app.use('/api/admin', adminRouter({ db, cfg, keys, content, now }));
 
   const cleanup = async () => {

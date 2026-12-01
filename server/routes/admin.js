@@ -3,6 +3,7 @@
 const express = require('express');
 const { hmac, randomToken, parseCookies, cookieHeader, safeEqual, isValidHwid } = require('../lib/security');
 const { wrap } = require('../lib/wrap');
+const { ASSET_PATH, validGameId, assetUpload, sendAsset } = require('../lib/assets');
 
 const ADMIN_COOKIE = 'wk_admin';
 const ADMIN_TTL_SEC = 12 * 3600;
@@ -100,6 +101,44 @@ function adminRouter({ db, cfg, keys, content, now = () => Date.now() }) {
   r.put('/settings', json, wrap(async (req, res) => {
     await content.saveSettings(req.body || {});
     res.json({ ok: true });
+  }));
+
+  const assetJson = express.json({ limit: '1400kb' });
+  r.get('/assets', wrap(async (req, res) => {
+    res.json({ ok: true, assets: await db.q('asset_list') });
+  }));
+
+  r.put('/assets/:gameId/:slug', assetJson, wrap(async (req, res) => {
+    const gameId = Number(req.params.gameId);
+    const { slug } = req.params;
+    if (!validGameId(gameId)) return res.status(400).json({ ok: false, error: 'invalid_asset' });
+    const data = req.body?.data;
+    const asset = assetUpload(slug, data);
+    if (!asset) return res.status(400).json({ ok: false, error: 'invalid_asset' });
+    const [saved] = await db.q('asset_put', [gameId, slug, asset.mime, data, asset.sha256, asset.size, now()]);
+    if (!saved) return res.status(404).json({ ok: false, error: 'not_found' });
+    res.json({ ok: true, asset: saved });
+  }));
+
+  r.patch('/assets/:gameId/:slug', json, wrap(async (req, res) => {
+    const gameId = Number(req.params.gameId);
+    const { slug } = req.params;
+    const enabled = req.body?.enabled;
+    if (!validGameId(gameId) || !ASSET_PATH.test(slug) || typeof enabled !== 'boolean') {
+      return res.status(400).json({ ok: false, error: 'invalid_asset' });
+    }
+    const [changed] = await db.q('asset_enabled', [gameId, slug, enabled, now()]);
+    if (!changed) return res.status(404).json({ ok: false, error: 'not_found' });
+    res.json({ ok: true });
+  }));
+
+  r.get('/assets/:gameId/:slug', wrap(async (req, res) => {
+    const gameId = Number(req.params.gameId);
+    const { slug } = req.params;
+    if (!validGameId(gameId) || !ASSET_PATH.test(slug)) return res.sendStatus(404);
+    const [asset] = await db.q('asset_admin_read', [gameId, slug]);
+    if (!asset) return res.sendStatus(404);
+    sendAsset(res, asset, slug);
   }));
 
   // ── games & scripts ────────────────────────────────────────────────

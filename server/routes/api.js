@@ -6,6 +6,7 @@ const express = require('express');
 const { isValidHwid } = require('../lib/security');
 const { rateLimit } = require('../lib/rateLimit');
 const { wrap } = require('../lib/wrap');
+const { ASSET_PATH, sendAsset } = require('../lib/assets');
 
 const MESSAGES = {
   valid: 'Key is valid',
@@ -16,8 +17,13 @@ const MESSAGES = {
   blacklisted: 'This device is blacklisted',
 };
 
+function escapeLuaString(value) {
+  return String(value || '').replace(/[\\"]/g, '\\$&').replace(/[\x00-\x1f\x7f]/g, (c) =>
+    '\\' + String(c.charCodeAt(0)).padStart(3, '0'));
+}
+
 /** Public API consumed by the Lua loader and the landing page. */
-function apiRouter({ cfg, keys, content, rootDir, now = () => Date.now() }) {
+function apiRouter({ db, cfg, keys, content, rootDir, now = () => Date.now() }) {
   const r = express.Router();
 
   const loadstring = `loadstring(game:HttpGet("${cfg.publicUrl}/loader.lua"))()`;
@@ -105,6 +111,20 @@ function apiRouter({ cfg, keys, content, rootDir, now = () => Date.now() }) {
   v1.get('/script', postOnly);
   v1.post('/script', rateLimit({ windowMs: 60_000, max: 15, name: 'script' }), script);
 
+  v1.get('/assets/:slug', postOnly);
+  v1.post('/assets/:slug', rateLimit({ windowMs: 60_000, max: 30, name: 'assets' }), wrap(async (req, res) => {
+    res.set('Cache-Control', 'private, no-store');
+    const { key, hwid, src } = readKeyHwid(req);
+    const place = String(src.place || '');
+    const { slug } = req.params;
+    if (!key || !isValidHwid(hwid) || !/^\d{1,20}$/.test(place) || !ASSET_PATH.test(slug)) {
+      return res.status(400).json({ ok: false, error: 'bad_request' });
+    }
+    const [asset] = await db.q('asset_read', [place, slug, key, hwid, now()]);
+    if (!asset) return res.status(404).json({ ok: false, error: 'not_found' });
+    sendAsset(res, asset, slug);
+  }));
+
   v1.get('/key/link', postOnly);
   v1.post('/key/link', (req, res) => {
     const hwid = String(req.body?.hwid || '').trim();
@@ -137,6 +157,7 @@ function apiRouter({ cfg, keys, content, rootDir, now = () => Date.now() }) {
 
   // Loader with this site's URL baked in. Holds no secrets: scripts come from /api/v1/script.
   const loaderSrc = fs.readFileSync(path.join(rootDir, 'lua', 'loader.lua'), 'utf8');
+  const zeninSrc = fs.readFileSync(path.join(rootDir, 'lua', 'ZeninUi.lua'), 'utf8');
   r.get('/loader.lua', wrap(async (req, res) => {
     res.vary('Accept');
     res.setHeader('Cache-Control', 'no-store');
@@ -145,7 +166,9 @@ function apiRouter({ cfg, keys, content, rootDir, now = () => Date.now() }) {
     const s = await content.settings();
     res.type('text/plain');
     res.setHeader('Content-Disposition', 'attachment; filename="loader.lua"');
-    res.send(loaderSrc.replaceAll('{{PUBLIC_URL}}', cfg.publicUrl).replaceAll('{{DISCORD_URL}}', s.discordUrl));
+    res.send(loaderSrc.replaceAll('{{PUBLIC_URL}}', () => escapeLuaString(cfg.publicUrl))
+      .replaceAll('{{DISCORD_URL}}', () => escapeLuaString(s.discordUrl))
+      .replace('-- ZENIN_UI_BODY', () => zeninSrc));
   }));
 
   return r;
