@@ -3,6 +3,7 @@
 const fs = require('node:fs');
 const path = require('node:path');
 const express = require('express');
+const { renderAppearance } = require('../lib/ui-appearance');
 const { isValidHwid } = require('../lib/security');
 const { rateLimit } = require('../lib/rateLimit');
 const { wrap } = require('../lib/wrap');
@@ -199,6 +200,7 @@ function apiRouter({ db, readUI = require('../lib/ui-files').uiFiles(db), cfg, k
     res.setHeader('Content-Disposition', 'attachment; filename="loader.lua"');
     res.send(loaderSrc.replaceAll('{{PUBLIC_URL}}', () => escapeLuaString(cfg.publicUrl))
       .replaceAll('{{DISCORD_URL}}', () => escapeLuaString(s.discordUrl))
+      .replace('-- WARAKU_UI_APPEARANCE', () => renderAppearance(s.uiAppearance))
       .replace('-- WARAKU_ICONS_BODY', () => iconsSrc)
       .replace('-- ZENIN_UI_BODY', () => zeninSrc));
   }));

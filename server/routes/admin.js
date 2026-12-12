@@ -1,6 +1,7 @@
 'use strict';
 
 const express = require('express');
+const { validateAppearance } = require('../lib/ui-appearance');
 const { hmac, randomToken, parseCookies, cookieHeader, safeEqual, isValidHwid } = require('../lib/security');
 const { wrap } = require('../lib/wrap');
 const { ASSET_PATH, validGameId, assetUpload, sendAsset } = require('../lib/assets');
@@ -101,6 +102,17 @@ function adminRouter({ db, cfg, keys, content, now = () => Date.now() }) {
   r.put('/settings', json, wrap(async (req, res) => {
     await content.saveSettings(req.body || {});
     res.json({ ok: true });
+  }));
+
+  r.get('/ui-appearance', wrap(async (req, res) => {
+    res.json({ ok: true, appearance: (await content.settings()).uiAppearance });
+  }));
+
+  r.put('/ui-appearance', json, wrap(async (req, res) => {
+    const appearance = validateAppearance(req.body);
+    if (!appearance) return res.status(400).json({ ok: false, error: 'invalid_ui_appearance' });
+    await content.saveAppearance(appearance);
+    res.json({ ok: true, appearance });
   }));
 
   const assetJson = express.json({ limit: '1400kb' });

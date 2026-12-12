@@ -4,13 +4,14 @@
   const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
   const nf = new Intl.NumberFormat('ru');
   const df = new Intl.DateTimeFormat('ru', { dateStyle: 'short', timeStyle: 'short' });
-  const TABS = ['overview', 'games', 'assets', 'keys', 'changelog', 'loads', 'blacklist', 'settings'];
+  const TABS = ['overview', 'games', 'assets', 'ui', 'keys', 'changelog', 'loads', 'blacklist', 'settings'];
   const STATUS = { working: 'Работает', updating: 'Обновляется', hidden: 'Скрыта' };
   const ERRORS = {
     name_required: 'Укажите название игры.',
     bad_url: 'Ссылка должна начинаться с https://',
     version_and_changes_required: 'Укажите версию и хотя бы один пункт.',
     too_large: 'Скрипт слишком большой: максимум около 4 МБ.',
+    invalid_ui_appearance: 'Проверьте тему, цвет и ID логотипа.',
     invalid_asset: 'Проверьте имя и формат файла. Максимальный размер — 1 МБ.',
     bad_hwid: 'Неверный формат HWID.',
   };
@@ -357,7 +358,27 @@
     });
   }
 
-  const LOADERS = { overview: loadOverview, games: loadGames, assets: loadAssets, keys: loadKeys, changelog: loadChangelog, loads: loadLoads, blacklist: loadBlacklist, settings: loadSettings };
+  const uiFields = ['theme', 'accent', 'logo'];
+  let uiLoaded = false;
+
+  function fillAppearance(appearance) {
+    for (const name of uiFields) $('#ui-form').elements[name].value = appearance[name] ?? '';
+  }
+
+  function readAppearanceForm() {
+    return Object.fromEntries(uiFields.map((name) => [name, $('#ui-form').elements[name].value.trim()]));
+  }
+
+  async function loadAppearance() {
+    if (uiLoaded) return;
+    const result = await api('/ui-appearance');
+    if (!result.ok) return;
+    fillAppearance(result.appearance);
+    uiLoaded = true;
+    $('#ui-form button[type=submit]').disabled = false;
+  }
+
+  const LOADERS = { overview: loadOverview, games: loadGames, assets: loadAssets, ui: loadAppearance, keys: loadKeys, changelog: loadChangelog, loads: loadLoads, blacklist: loadBlacklist, settings: loadSettings };
 
   // ── wiring ───────────────────────────────────────────────────────────
   document.addEventListener('DOMContentLoaded', async () => {
@@ -416,6 +437,50 @@
       if (r.ok) { toast('Игра удалена'); closeEditor(); loadGames(); }
     });
 
+    const uiForm = $('#ui-form');
+    uiForm.addEventListener('submit', async (event) => {
+      event.preventDefault();
+      const submit = uiForm.querySelector('button[type=submit]');
+      if (!uiLoaded || submit.disabled) return;
+      submit.disabled = true;
+      try {
+        const result = await api('/ui-appearance', 'PUT', readAppearanceForm());
+        if (result.ok) { fillAppearance(result.appearance); $('#ui-status').textContent = 'Опубликовано. Оформление применится при следующем запуске.'; }
+      } catch {
+        $('#ui-status').textContent = 'Не удалось сохранить оформление.';
+      } finally {
+        submit.disabled = false;
+      }
+    });
+    $('#ui-reset').addEventListener('click', () => fillAppearance({}));
+    $('#ui-export').addEventListener('click', () => {
+      const file = new Blob([JSON.stringify(readAppearanceForm(), null, 2)], { type: 'application/json' });
+      const link = document.createElement('a');
+      link.href = URL.createObjectURL(file);
+      link.download = 'waraku-ui.json';
+      link.click();
+      setTimeout(() => URL.revokeObjectURL(link.href), 1000);
+    });
+    $('#ui-import').addEventListener('change', async (event) => {
+      const { files } = event.target;
+      const file = files[0];
+      if (!file) return;
+      try {
+        if (file.size > 4096) throw new Error('size');
+        const data = JSON.parse(await file.text());
+        if (!data || Array.isArray(data) || typeof data !== 'object'
+            || Object.keys(data).some((name) => !uiFields.includes(name) || typeof data[name] !== 'string')
+            || !['', 'Dark', 'Light'].includes(data.theme ?? '')
+            || (data.accent && !/^#[0-9a-f]{6}$/i.test(data.accent))
+            || (data.logo && !/^[1-9][0-9]{0,19}$/.test(data.logo))) throw new Error('format');
+        fillAppearance(data);
+        $('#ui-status').textContent = 'Файл загружен в редактор. Нажмите «Опубликовать», чтобы применить.';
+      } catch {
+        toast('Укажите JSON с корректными полями theme, accent и logo.');
+      } finally {
+        event.target.value = '';
+      }
+    });
     $('#asset-file').addEventListener('change', () => {
       const file = $('#asset-file').files[0];
       if (file) $('#asset-slug').value = file.name.toLowerCase().replace(/[^a-z0-9_.-]/g, '-');

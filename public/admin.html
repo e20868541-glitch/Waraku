@@ -9,7 +9,7 @@
   <link rel="icon" href="/waraku-logo.png" type="image/png">
   <link rel="stylesheet" href="/assets/css/main.css?v=6">
   <link rel="stylesheet" href="/assets/css/admin.css?v=6">
-  <script src="/assets/js/admin.js?v=6" defer></script>
+  <script src="/assets/js/admin.js?v=7" defer></script>
 </head>
 <body class="adm-body">
   <!-- login -->
@@ -33,6 +33,7 @@
         <a href="#overview">Обзор</a>
         <a href="#games">Игры и скрипты</a>
         <a href="#assets">Ассеты</a>
+        <a href="#ui">Оформление UI</a>
         <a href="#keys">Ключи</a>
         <a href="#changelog">Обновления</a>
         <a href="#loads">Журнал загрузок</a>
@@ -137,6 +138,24 @@
       </section>
 
       <!-- keys -->
+      <section data-tab="ui" hidden>
+        <header class="pane-head"><h1>Оформление UI</h1></header>
+        <form class="card stack" id="ui-form">
+          <div class="grid-2">
+            <label class="field"><span>Тема</span><select name="theme"><option value="">По умолчанию</option><option value="Dark">Тёмная</option><option value="Light">Светлая</option></select></label>
+            <label class="field"><span>Цвет акцента</span><input name="accent" placeholder="#D3373B" pattern="#[0-9A-Fa-f]{6}" maxlength="7"></label>
+          </div>
+          <label class="field"><span>Roblox ID логотипа</span><input name="logo" inputmode="numeric" pattern="[1-9][0-9]{0,19}" maxlength="20"></label>
+          <label class="field"><span>Импорт настроек (.json)</span><input id="ui-import" type="file" accept=".json,application/json"></label>
+          <div class="row">
+            <button type="submit" class="btn btn-primary" disabled>Опубликовать</button>
+            <button type="button" class="btn" id="ui-export">Скачать JSON</button>
+            <button type="button" class="btn" id="ui-reset">Сбросить поля</button>
+          </div>
+          <p id="ui-status" role="status">Изменения применятся при следующем запуске через загрузчик.</p>
+        </form>
+      </section>
+
       <section data-tab="keys" hidden>
         <header class="pane-head"><h1>Ключи</h1></header>
         <div class="sec-row">
