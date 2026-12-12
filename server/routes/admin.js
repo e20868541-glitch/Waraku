@@ -75,11 +75,17 @@ function adminRouter({ readUI, db, cfg, keys, content, now = () => Date.now() })
     requireJson(req, res, next);
   }));
 
-  r.get('/library/zenin-ui.lua', wrap(async (req, res) => {
-    const { ZeninUi } = await readUI();
+  const libraryFiles = new Map([
+    ['zenin-ui.lua', 'ZeninUi'],
+    ['lucide-icons.lua', 'LucideIcons'],
+  ]);
+  r.get('/library/:file', wrap(async (req, res) => {
+    const name = libraryFiles.get(req.params.file);
+    if (!name) return res.sendStatus(404);
+    const files = await readUI();
     res.type('text/plain');
-    res.set('Content-Disposition', 'attachment; filename="ZeninUi.lua"');
-    res.send(ZeninUi);
+    res.set('Content-Disposition', `attachment; filename="${name}.lua"`);
+    res.send(files[name]);
   }));
 
   r.get('/stats', wrap(async (req, res) => res.json({ ok: true, ...(await keys.stats()) })));

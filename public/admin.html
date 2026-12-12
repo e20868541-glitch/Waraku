@@ -9,7 +9,7 @@
   <link rel="icon" href="/waraku-logo.png" type="image/png">
   <link rel="stylesheet" href="/assets/css/main.css?v=6">
   <link rel="stylesheet" href="/assets/css/admin.css?v=6">
-  <script src="/assets/js/admin.js?v=8" defer></script>
+  <script src="/assets/js/admin.js?v=9" defer></script>
 </head>
 <body class="adm-body">
   <!-- login -->
@@ -140,16 +140,32 @@
       <!-- keys -->
       <section data-tab="library" hidden>
         <header class="pane-head"><h1>Библиотека</h1></header>
-        <div class="card stack">
-          <h2><code>ZeninUi.lua</code></h2>
-          <div class="row">
-            <button type="button" class="btn btn-primary" id="library-open" aria-controls="library-source">Открыть код</button>
-            <button type="button" class="btn" id="library-copy" disabled>Копировать код</button>
-            <a class="btn" href="/api/admin/library/zenin-ui.lua" download="ZeninUi.lua">Скачать файл</a>
-          </div>
-          <p id="library-status" role="status"></p>
-          <textarea id="library-source" class="code-area" aria-label="Исходный код ZeninUi.lua" rows="26" readonly spellcheck="false" wrap="off" hidden></textarea>
+        <div class="table-wrap">
+          <table class="tbl">
+            <thead><tr><th>Файл</th><th>Назначение</th><th><span class="visually-hidden">Действия</span></th></tr></thead>
+            <tbody id="library-files">
+              <tr><td><code>ZeninUi.lua</code></td><td>Библиотека интерфейса</td><td><button class="btn btn-sm" type="button" data-library-file="zenin-ui.lua">Изменить</button></td></tr>
+              <tr><td><code>LucideIcons.lua</code></td><td>Набор иконок</td><td><button class="btn btn-sm" type="button" data-library-file="lucide-icons.lua">Изменить</button></td></tr>
+            </tbody>
+          </table>
         </div>
+        <p id="library-status" role="status" hidden></p>
+        <section id="library-editor" class="card editor" hidden>
+          <h2 id="library-title"></h2>
+          <div class="field">
+            <div class="script-head">
+              <span>Исходный код</span>
+              <label class="btn btn-sm file-btn">Загрузить .lua<input type="file" id="library-upload" accept=".lua,.luau,.txt"></label>
+            </div>
+            <textarea id="library-source" class="code-area" aria-label="Исходный код библиотеки" rows="26" spellcheck="false" wrap="off"></textarea>
+          </div>
+          <p>Правки остаются в этой вкладке браузера. Скачай файл, чтобы сохранить их.</p>
+          <div class="actions">
+            <button type="button" class="btn btn-primary" id="library-save">Скачать файл</button>
+            <button type="button" class="btn" id="library-copy">Копировать код</button>
+            <button type="button" class="btn" id="library-close">Закрыть</button>
+          </div>
+        </section>
       </section>
 
       <section data-tab="keys" hidden>

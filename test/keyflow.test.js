@@ -510,4 +510,9 @@ test('only an admin can read the exact active ZeninUi source', async (ctx) => {
   assert.match(response.headers.get('cache-control'), /no-store/);
   assert.equal(response.headers.get('content-disposition'), 'attachment; filename="ZeninUi.lua"');
   assert.equal(await response.text(), '-- test UI');
+  const icons = await t.req('/api/admin/library/lucide-icons.lua', { raw: true });
+  assert.equal(icons.status, 200);
+  assert.equal(icons.headers.get('content-disposition'), 'attachment; filename="LucideIcons.lua"');
+  assert.equal(await icons.text(), '-- test icons');
+  assert.equal((await t.req('/api/admin/library/loader.lua', { raw: true })).status, 404);
 });

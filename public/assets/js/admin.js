@@ -417,31 +417,78 @@
     });
 
     const source = $('#library-source');
-    const openSource = $('#library-open');
-    const copySource = $('#library-copy');
+    const libraryEditor = $('#library-editor');
     const sourceStatus = $('#library-status');
-    let libraryCode = '';
-    openSource.addEventListener('click', async () => {
-      openSource.disabled = true;
-      copySource.disabled = true;
+    const libraryFiles = new Map([
+      ['zenin-ui.lua', 'ZeninUi.lua'],
+      ['lucide-icons.lua', 'LucideIcons.lua'],
+    ]);
+    const drafts = new Map();
+    let activeFile;
+    let loadingFile = false;
+
+    source.addEventListener('input', () => drafts.set(activeFile, source.value));
+    $('#library-files').addEventListener('click', async (event) => {
+      const file = event.target.closest('[data-library-file]')?.dataset.libraryFile;
+      if (!libraryFiles.has(file) || loadingFile) return;
+
+      loadingFile = true;
+      sourceStatus.hidden = false;
       sourceStatus.textContent = 'Загружаем исходник…';
       try {
-        const response = await fetch('/api/admin/library/zenin-ui.lua', { credentials: 'same-origin', cache: 'no-store' });
-        if (response.status === 401) { showApp(false); return; }
-        if (!response.ok) throw new Error('library_source');
-        libraryCode = await response.text();
-        source.value = libraryCode;
-        source.hidden = false;
-        copySource.disabled = false;
-        sourceStatus.textContent = '';
+        if (!drafts.has(file)) {
+          const response = await fetch('/api/admin/library/' + file, { credentials: 'same-origin', cache: 'no-store' });
+          if (response.status === 401) {
+            drafts.clear();
+            source.value = '';
+            libraryEditor.hidden = true;
+            showApp(false);
+            return;
+          }
+          if (!response.ok) throw new Error('library_source');
+          drafts.set(file, await response.text());
+        }
+        activeFile = file;
+        source.value = drafts.get(file);
+        $('#library-title').textContent = libraryFiles.get(file);
+        libraryEditor.hidden = false;
+        sourceStatus.hidden = true;
         source.focus();
       } catch {
         sourceStatus.textContent = 'Не удалось открыть исходник. Попробуйте ещё раз.';
       } finally {
-        openSource.disabled = false;
+        loadingFile = false;
       }
     });
-    copySource.addEventListener('click', () => copyText(libraryCode));
+    $('#library-upload').addEventListener('change', async (event) => {
+      const file = event.target.files[0];
+      const target = activeFile;
+      event.target.value = '';
+      if (!file || !target) return;
+      if (file.size > 1048576) return toast('Размер файла должен быть до 1 МБ.');
+      try {
+        const code = await file.text();
+        drafts.set(target, code);
+        if (activeFile === target) source.value = code;
+      } catch {
+        toast('Не удалось прочитать файл.');
+      }
+    });
+    $('#library-save').addEventListener('click', () => {
+      if (!activeFile) return;
+      const link = document.createElement('a');
+      link.href = URL.createObjectURL(new Blob([drafts.get(activeFile)], { type: 'text/plain' }));
+      link.download = libraryFiles.get(activeFile);
+      link.click();
+      setTimeout(() => URL.revokeObjectURL(link.href), 1000);
+    });
+    $('#library-copy').addEventListener('click', () => {
+      if (activeFile) copyText(drafts.get(activeFile));
+    });
+    $('#library-close').addEventListener('click', () => {
+      activeFile = undefined;
+      libraryEditor.hidden = true;
+    });
     $('#asset-file').addEventListener('change', () => {
       const file = $('#asset-file').files[0];
       if (file) $('#asset-slug').value = file.name.toLowerCase().replace(/[^a-z0-9_.-]/g, '-');
