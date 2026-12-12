@@ -180,7 +180,7 @@ function keyflowRouter({ db, cfg, keys, content, fetchImpl, now = () => Date.now
       const safe = JSON.stringify(`/getkey/callback?cp=${cp}&t=${token}&hash=devhash0000000000`);
       res.type('html').send(`<!doctype html><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
 <title>Checkpoint · Waraku</title>
-<link rel="icon" href="/waraku-logo.png"><link rel="stylesheet" href="/assets/css/main.css?v=4">
+<link rel="icon" href="/waraku-logo.png"><link rel="stylesheet" href="/assets/css/main.css?v=6">
 <main class="single">
 <img src="/waraku-logo.png" alt="Waraku" width="88" height="38">
 <h1 id="c">${cfg.linkvertiseMinSeconds}</h1>

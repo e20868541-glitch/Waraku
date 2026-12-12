@@ -1,18 +1,18 @@
 :root {
   color-scheme: dark;
-  --ink: #09090a;
-  --ink-2: #101012;
-  --ink-3: #1c1c1f;
-  --line: #252528;
+  --ink: #0a0a0b;
+  --ink-2: #111113;
+  --ink-3: #202024;
+  --line: #2a2a2e;
   --paper: #cbc9c6;
   --soft: #aaa9af;
   --mute: #95949b;
   --danger: #ef9696;
   --f-display: Georgia, 'Times New Roman', serif;
   --f-code: 'SFMono-Regular', Consolas, 'Liberation Mono', monospace;
-  --r-sm: 8px;
-  --r-md: 12px;
-  --r-pill: 8px;
+  --r-sm: 12px;
+  --r-md: 18px;
+  --r-pill: 999px;
   --s1: 12px;
   --s2: 16px;
   --s3: 24px;
@@ -76,3 +76,12 @@ button:disabled { opacity: .5; cursor: default; }
 }
 .toast.show { opacity: 1; }
 .visually-hidden { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+
+.btn, .lang button {
+  transition: background-color 160ms ease, border-color 160ms ease, color 160ms ease;
+}
+.btn:active { background: #303035; }
+::selection { color: #fff; background: #67434d; }
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after { transition: none !important; }
+}

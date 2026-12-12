@@ -86,7 +86,23 @@
       (i + 0.5) * 100 / hourly.length,
       100 - n * 100 / top,
     ]);
-    const line = points.map(point => point.join(',')).join(' ');
+    const slopes = points.slice(1).map(([, y], i) => y - points[i][1]);
+    // Match tangents through rising or falling runs and flatten local extrema.
+    const tangents = points.map((_, i) => {
+      const before = slopes[i - 1];
+      const after = slopes[i];
+      if (i === 0) return after || 0;
+      if (i === points.length - 1) return before || 0;
+      return before * after > 0 ? Math.sign(before) * Math.min(Math.abs(before), Math.abs(after)) : 0;
+    });
+    let line = `M ${points[0].join(' ')}`;
+    for (let i = 1; i < points.length; i++) {
+      const [x0, y0] = points[i - 1];
+      const [x1, y1] = points[i];
+      const third = (x1 - x0) / 3;
+      line += ` C ${x0 + third} ${y0 + tangents[i - 1] / 3}, ${x1 - third} ${y1 - tangents[i] / 3}, ${x1} ${y1}`;
+    }
+    const area = `${line} L ${points.at(-1)[0]} 100 L ${points[0][0]} 100 Z`;
     const labels = [0, Math.round((hourly.length - 1) / 2), hourly.length - 1];
     const axis = Array.from({ length: 5 }, (_, i) => nf.format(top - step * i));
     chart.innerHTML = `
@@ -95,10 +111,10 @@
         <div class="chart-y" aria-hidden="true">${axis.map(label => `<span>${label}</span>`).join('')}</div>
         <div class="chart-plot">
           <svg viewBox="0 0 100 100" preserveAspectRatio="none" aria-hidden="true">
-            <defs><linearGradient id="chart-fill" x2="0%" y2="100%"><stop stop-color="#843e48" stop-opacity=".85"/><stop offset="100%" stop-color="#843e48" stop-opacity="0"/></linearGradient></defs>
+            <defs><linearGradient id="chart-fill" x2="0%" y2="100%"><stop stop-color="#bb7487" stop-opacity=".36"/><stop offset="100%" stop-color="#bb7487" stop-opacity="0"/></linearGradient></defs>
             ${axis.map((_, i) => `<line x2="100" y1="${i * 25}" y2="${i * 25}"/>`).join('')}
-            <polygon points="${points[0][0]},100 ${line} ${points.at(-1)[0]},100" fill="url(#chart-fill)"/>
-            <polyline points="${line}"/>
+            <path class="chart-area" d="${area}" fill="url(#chart-fill)"/>
+            <path class="chart-line" d="${line}"/>
           </svg>
           <div class="chart-hours" style="--hours:${hourly.length}">
             ${hourly.map(({ t, n }, i) => `<button type="button" class="chart-hour" style="--y:${points[i][1]}%" aria-label="${esc(dateTime.format(new Date(t)) + ' · Выдано ключей: ' + nf.format(n))}"></button>`).join('')}
@@ -116,8 +132,8 @@
       button.addEventListener('click', () => show(button));
     }
     const focusedHour = () => document.activeElement?.closest('.chart-hour');
-    chart.addEventListener('pointerleave', () => show(focusedHour()));
-    chart.addEventListener('focusout', event => show(event.relatedTarget?.closest('.chart-hour')));
+    chart.querySelector('.chart-plot').addEventListener('pointerleave', () => show(focusedHour()));
+    chart.querySelector('.chart-plot').addEventListener('focusout', event => show(event.relatedTarget?.closest('.chart-hour')));
   }
 
   async function loadOverview() {

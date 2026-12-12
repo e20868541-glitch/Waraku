@@ -118,12 +118,12 @@ input:focus, select:focus, textarea:focus { outline: none; border-color: var(--p
 .cfg dd { margin: 0; }
 
 
-.adm-body :is(input, select, textarea) { border-radius: 8px; }
+.adm-body :is(input, select, textarea) { border-radius: var(--r-sm); }
 .adm-body :is(input, select, textarea):focus-visible { outline: 2px solid var(--soft); outline-offset: 2px; }
 
 .side { overflow: auto; }
 .side-nav a, .tile span { font-size: 14px; }
-.tile { padding-block: 16px; border-block: 1px solid var(--line); gap: 8px; }
+.tile { padding: 16px; border: 1px solid var(--line); border-radius: var(--r-md); background: var(--ink-2); gap: 8px; }
 .card, .stack, .pane > section { grid-template-columns: minmax(0,1fr); }
 .card h2 { font-weight: 500; }
 .script-head, .pager { flex-wrap: wrap; }
@@ -161,14 +161,14 @@ input, textarea, select, .grid-2 > *, .row-2 > *, .row-3 > * { min-width: 0; }
 .chart-y, .chart-x { color: var(--mute); font-size: 12px; line-height: 1; }
 .chart-y { display: flex; flex-direction: column; justify-content: space-between; text-align: right; margin-block: -6px; }
 .chart-x { display: flex; justify-content: space-between; grid-column: 2; }
-.chart-plot { height: 168px; position: relative; }
+.chart-plot { height: 184px; position: relative; }
 .chart-plot svg, .chart-hours { position: absolute; inset: 0; width: 100%; height: 100%; }
 .chart-plot svg { overflow: visible; }
 .chart-plot line { stroke: #303034; vector-effect: non-scaling-stroke; }
-.chart-plot polyline { fill: none; stroke: #e196a1; stroke-width: 2; stroke-linejoin: round; vector-effect: non-scaling-stroke; }
+.chart-plot .chart-line { fill: none; stroke: #e196a1; stroke-width: 2.5; stroke-linecap: round; stroke-linejoin: round; vector-effect: non-scaling-stroke; }
 .chart-hours { display: grid; grid-template-columns: repeat(var(--hours), minmax(0,1fr)); }
 .chart-hour { position: relative; background: none; border: 0; padding: 0; color: #e196a1; }
-.chart-hour:focus-visible { z-index: 1; outline-offset: -2px; }
+.chart-hour:focus-visible { z-index: 1; outline-offset: -2px; border-radius: 4px; }
 .chart-hour:is(:hover, :focus)::before, .chart-hour:is(:hover, :focus)::after { content: ''; position: absolute; left: 50%; pointer-events: none; }
 .chart-hour:is(:hover, :focus)::before { top: 0; bottom: 0; border-left: 1px dashed #7e6870; }
 .chart-hour:is(:hover, :focus)::after { top: var(--y); width: 9px; height: 9px; background: currentColor; border-radius: 50%; transform: translate(-50%,-50%); }
@@ -176,6 +176,15 @@ input, textarea, select, .grid-2 > *, .row-2 > *, .row-3 > * { min-width: 0; }
 .funnel li { display: grid; gap: 6px; }
 .funnel-value { display: flex; align-items: baseline; justify-content: space-between; gap: 12px; font-size: 13px; color: var(--soft); }
 .funnel-value b { color: var(--paper); font-size: 16px; font-weight: 500; }
-.funnel .track { height: 6px; background: var(--ink-3); border-radius: 6px; overflow: hidden; }
-.funnel .track i { display: block; height: 100%; border-radius: inherit; background: #b87984; }
+.funnel .track { height: 8px; background: var(--ink-3); border-radius: 999px; overflow: hidden; }
+.funnel .track i { display: block; height: 100%; border-radius: inherit; background: #c68798; }
 @media (max-width: 900px) { .overview-charts { grid-template-columns: minmax(0,1fr); } }
+
+.side-nav a { transition: background-color 160ms ease, color 160ms ease; }
+.tiles { gap: 12px; }
+.overview-charts > .card { gap: 20px; }
+@media (max-width: 480px) {
+  .tile { padding: 12px; }
+  .tile span { font-size: 13px; }
+  .chart-plot { height: 156px; }
+}
