@@ -179,13 +179,14 @@ function keyflowRouter({ db, cfg, keys, content, fetchImpl, now = () => Date.now
           || !/^[1-5]$/.test(cp) || !/^[A-Za-z0-9_-]{24}$/.test(token)) return res.status(400).send('bad target');
       const safe = JSON.stringify(`/getkey/callback?cp=${cp}&t=${token}&hash=devhash0000000000`);
       res.type('html').send(`<!doctype html><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
-<title>Checkpoint</title>
-<body style="background:#131417;color:#f2f1ec;font:16px system-ui;display:grid;place-items:center;min-height:100vh;margin:0">
-<div style="text-align:center;max-width:420px;padding:24px">
-<p style="opacity:.6">Test mode. Linkvertise is not connected yet, so this page stands in for the ad step.</p>
-<p id="c" style="font-size:48px;margin:16px 0">${cfg.linkvertiseMinSeconds}</p>
-<a id="go" href="#" style="color:#131417;background:#f2f1ec;padding:12px 20px;border-radius:999px;text-decoration:none;visibility:hidden">Continue</a>
-</div>
+<title>Checkpoint · Waraku</title>
+<link rel="icon" href="/waraku-logo.png"><link rel="stylesheet" href="/assets/css/main.css?v=4">
+<main class="single">
+<img src="/waraku-logo.png" alt="Waraku" width="88" height="38">
+<h1 id="c">${cfg.linkvertiseMinSeconds}</h1>
+<p>Test mode. Linkvertise is not connected.</p>
+<a class="btn" id="go" href="#" style="visibility:hidden">Continue</a>
+</main>
 <script nonce="${res.locals.nonce}">let s=${cfg.linkvertiseMinSeconds};const c=document.getElementById('c'),g=document.getElementById('go');g.href=${safe};
 const tick=()=>{c.textContent=s;if(s<=0){g.style.visibility='visible';return}s--;setTimeout(tick,1000)};tick();</script>`);
     });

@@ -57,6 +57,7 @@
     const tab = TABS.includes(location.hash.slice(1)) ? location.hash.slice(1) : 'overview';
     document.querySelectorAll('[data-tab]').forEach((s) => { s.hidden = s.dataset.tab !== tab; });
     document.querySelectorAll('.side-nav a').forEach((a) => a.setAttribute('aria-current', a.getAttribute('href') === '#' + tab ? 'page' : 'false'));
+    $('#mobile-nav').value = '#' + tab;
     LOADERS[tab]();
     loaded[tab] = true;
   }
@@ -291,6 +292,11 @@
 
   // ── wiring ───────────────────────────────────────────────────────────
   document.addEventListener('DOMContentLoaded', async () => {
+    const mobileNav = $('#mobile-nav');
+    for (const link of document.querySelectorAll('.side-nav a')) {
+      mobileNav.add(new Option(link.textContent, link.hash));
+    }
+    mobileNav.addEventListener('change', () => { location.hash = mobileNav.value; });
     window.addEventListener('hashchange', () => { if (!$('#app').hidden) route(); });
 
     $('#login-form').addEventListener('submit', async (e) => {

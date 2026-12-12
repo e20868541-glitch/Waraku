@@ -112,9 +112,8 @@
     if (state.stage === 'nohwid') {
       p.innerHTML = `
         <h2>${esc(t('gk.nohwid.t'))}</h2>
-        <p class="desc">${esc(t('gk.nohwid.d'))}</p>
-        ${loadstring ? `<div><p class="hint">${esc(t('gk.loader'))}</p>
-        <div class="loader-snippet"><code>${esc(loadstring)}</code><button type="button" id="copy-ls">${esc(t('hero.copy'))}</button></div></div>` : ''}
+        ${loadstring ? `<div>
+        <div class="loader-snippet"><code>${esc(loadstring)}</code><button class="btn btn-primary" type="button" id="copy-ls">${esc(t('hero.copy'))}</button></div></div>` : ''}
         <div class="panel-actions"><a class="btn" href="/">${esc(t('gk.home'))}</a></div>`;
       const b = $('#copy-ls');
       if (b) b.onclick = async () => { if (await copy(loadstring)) toast(t('hero.copied')); };
@@ -162,28 +161,22 @@
     p.innerHTML = `
       <div style="display:grid;gap:.5rem">
         <h2>${esc(t('gk.done.t'))}</h2>
-        <p class="desc">${esc(state.reused ? t('gk.done.reused') : t('gk.done.d'))}</p>
+        ${state.reused ? `<p class="desc">${esc(t('gk.done.reused'))}</p>` : ''}
       </div>
-      <div class="ticket">
-        <div class="ticket-main">
-          <div class="ticket-top">
-            <span class="ticket-brand">Waraku Hub</span>
-            <span class="ticket-kind">${esc(t('ticket.kind'))}</span>
-          </div>
-          <div class="ticket-key" id="the-key">${esc(state.key)}</div>
-          <dl class="ticket-meta">
-            <dt>${esc(t('gk.left'))}</dt><dt>${esc(t('gk.expires'))}</dt>
-            <dd class="countdown" id="left">${fmtLeft(state.expiresAt - Date.now())}</dd><dd>${esc(fmt.format(expires))}</dd>
-          </dl>
-        </div>
-        <div class="ticket-stub"><span>${esc(t('ticket.stub'))}: ${esc(state.hwid)}</span><span class="kanji-sm" aria-hidden="true">和</span></div>
+      <div class="key-row">
+        <code id="the-key">${esc(state.key)}</code>
+        <button class="btn btn-primary" id="copy-key" type="button">${esc(t('gk.copy'))}</button>
       </div>
-      <div class="panel-actions" style="width:100%"><button class="btn btn-primary" id="copy-key" type="button">${esc(t('gk.copy'))}</button></div>`;
+      <dl class="key-meta">
+        <div><dt>${esc(t('gk.left'))}</dt><dd class="countdown" id="left">${fmtLeft(state.expiresAt - Date.now())}</dd></div>
+        <div><dt>${esc(t('gk.expires'))}</dt><dd>${esc(fmt.format(expires))}</dd></div>
+      </dl>`;
 
     $('#copy-key').onclick = async (e) => {
+      const button = e.currentTarget;
       if (await copy(state.key)) {
         toast(t('gk.copied'));
-        e.currentTarget.textContent = t('gk.copied');
+        button.textContent = t('gk.copied');
       }
     };
     timer = setInterval(() => {
