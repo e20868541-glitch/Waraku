@@ -135,7 +135,6 @@ body { font-variant-numeric: tabular-nums; }
 @media (max-width: 960px) {
   .hero { padding-top: 48px; }
   .hero .wrap { grid-template-columns: minmax(0, 1fr); }
-  
 }
 
 /* ── the key ticket (shared with /getkey) ───────────────────────────── */

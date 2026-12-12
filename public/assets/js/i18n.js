@@ -20,7 +20,7 @@
       'hero.copied': 'Скопировано',
       'hero.getkey': 'Получить ключ',
       'hero.discord': 'Discord',
-      'hero.stats': '{active} активных ключей, {issued} выдано за сутки',
+      'hero.stats': 'Активных ключей — {active} · Выдано за сутки — {issued}',
 
       'ticket.hours': 'часа',
       'ticket.kind': 'Бесплатный ключ',
@@ -145,7 +145,7 @@
       'hero.copied': 'Copied',
       'hero.getkey': 'Get key',
       'hero.discord': 'Discord',
-      'hero.stats': '{active} active keys, {issued} issued in the last 24 hours',
+      'hero.stats': 'Active keys — {active} · Issued in the last 24 hours — {issued}',
 
       'ticket.hours': 'hours',
       'ticket.kind': 'Free key',
