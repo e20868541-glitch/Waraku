@@ -1,4 +1,18 @@
 node_modules/
-.env
 data/*.db
 data/*.db-*
+# Keep private exports and local configuration out of the release.
+.env
+.env.*
+!.env.example
+*.sqlite
+*.sqlite3
+*.db
+*.db-*
+*.dump
+*.sql.gz
+*.pem
+*.key
+lua/ZeninUi.lua
+lua/LucideIcons.lua
+private/

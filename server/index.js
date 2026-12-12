@@ -49,6 +49,12 @@ function createApp({ readUI, cfg = loadConfig(), db, fetchImpl = fetch, now = ()
     res.setHeader('Permissions-Policy', 'camera=(), microphone=(), geolocation=(), payment=()');
     if (/^\/(api|admin|getkey|loader\.lua)(?:[/.]|$)/i.test(req.path)) {
       res.setHeader('Cache-Control', 'private, no-store');
+      res.setHeader('Cross-Origin-Resource-Policy', 'same-origin');
+      res.setHeader('X-Robots-Tag', 'noindex, noarchive');
+      if (!/^\/api\/v1\/(site|stats)$/i.test(req.path)) {
+        res.setHeader('CDN-Cache-Control', 'no-store');
+        res.setHeader('Vercel-CDN-Cache-Control', 'no-store');
+      }
     }
     next();
   });
@@ -87,7 +93,8 @@ function createApp({ readUI, cfg = loadConfig(), db, fetchImpl = fetch, now = ()
     if (err.type === 'entity.parse.failed') return res.status(400).json({ ok: false, error: 'bad_json' });
     if (err.type === 'entity.too.large') return res.status(413).json({ ok: false, error: 'too_large' });
     if (err.status === 400) return res.status(400).json({ ok: false, error: err.message });
-    console.error(err);
+    // Do not write request bodies, database errors or URLs into persistent logs.
+    console.error('Request failed', req.method, res.getHeader('x-vercel-id') || '');
     if (req.path.startsWith('/getkey/callback')) return res.redirect(302, '/getkey?error=generic');
     res.status(500).json({ ok: false, error: 'internal' });
   });
@@ -103,7 +110,7 @@ if (require.main === module) {
   const cfg = loadConfig();
   const app = createApp({ cfg });
   const cleanup = setInterval(() => {
-    app.locals.cleanup().catch(console.error);
+    app.locals.cleanup().catch(() => console.error('Cleanup failed'));
   }, 60 * 60 * 1000);
   cleanup.unref();
   app.listen(cfg.port, () => {

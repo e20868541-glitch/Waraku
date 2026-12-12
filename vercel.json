@@ -3,7 +3,7 @@
   "regions": ["fra1"],
   "outputDirectory": "public",
   "functions": {
-    "api/index.js": { "includeFiles": "{public,lua}/**", "maxDuration": 15 }
+    "api/index.js": { "includeFiles": "{public/**,lua/loader.lua}", "maxDuration": 15 }
   },
   "rewrites": [{ "source": "/(.*)", "destination": "/api" }],
   "crons": [{ "path": "/api/cron/cleanup", "schedule": "17 4 * * *" }],
@@ -16,6 +16,14 @@
         { "key": "Permissions-Policy", "value": "camera=(), microphone=(), geolocation=(), payment=()" },
         { "key": "X-Frame-Options", "value": "DENY" },
         { "key": "Content-Security-Policy", "value": "default-src 'self'; script-src 'self' https://challenges.cloudflare.com; frame-src https://challenges.cloudflare.com; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; font-src https://fonts.gstatic.com; img-src 'self' data:; connect-src 'self'; object-src 'none'; base-uri 'none'; form-action 'self'; frame-ancestors 'none'" }
+      ]
+    },
+    {
+      "source": "/admin.html",
+      "headers": [
+        { "key": "Cache-Control", "value": "private, no-store" },
+        { "key": "Cross-Origin-Resource-Policy", "value": "same-origin" },
+        { "key": "X-Robots-Tag", "value": "noindex, noarchive" }
       ]
     },
     {

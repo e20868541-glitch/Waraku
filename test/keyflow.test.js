@@ -483,3 +483,17 @@ test('publishing a replacement changes status, version and body together', async
   assert.match(script.text, /-- replacement$/);
   assert.doesNotMatch(script.text, /-- previous/);
 });
+
+test('private responses are isolated and excluded from shared caches', async () => {
+  const t = await boot();
+  try {
+    for (const path of ['/admin', '/admin.html', '/api/v1/script', '/loader.lua']) {
+      const response = await t.req(path, { raw: true });
+      assert.match(response.headers.get('cache-control'), /no-store/);
+      assert.equal(response.headers.get('cdn-cache-control'), 'no-store');
+      assert.equal(response.headers.get('vercel-cdn-cache-control'), 'no-store');
+      assert.equal(response.headers.get('cross-origin-resource-policy'), 'same-origin');
+      await response.text();
+    }
+  } finally { t.close(); }
+});
