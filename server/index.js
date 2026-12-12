@@ -10,6 +10,7 @@ const { createContent } = require('./lib/content');
 const { hashIp, safeEqual } = require('./lib/security');
 const { wrap } = require('./lib/wrap');
 const { keyflowRouter, purgeFlows } = require('./routes/keyflow');
+const { uiFiles } = require('./lib/ui-files');
 const { apiRouter } = require('./routes/api');
 const { adminRouter, purgeAdminState } = require('./routes/admin');
 
@@ -19,6 +20,7 @@ const PUBLIC = path.join(ROOT, 'public');
 function createApp({ readUI, cfg = loadConfig(), db, fetchImpl = fetch, now = () => Date.now() } = {}) {
   db = db || openDb(cfg);
   const keys = createKeyStore(db, cfg, now);
+  readUI = readUI || uiFiles(db);
   const content = createContent(db, cfg, now);
   const app = express();
 
@@ -72,7 +74,7 @@ function createApp({ readUI, cfg = loadConfig(), db, fetchImpl = fetch, now = ()
 
   app.use(keyflowRouter({ db, cfg, keys, content, fetchImpl, now }));
   app.use(apiRouter({ readUI, db, cfg, keys, content, rootDir: ROOT, now }));
-  app.use('/api/admin', adminRouter({ db, cfg, keys, content, now }));
+  app.use('/api/admin', adminRouter({ readUI, db, cfg, keys, content, now }));
 
   const cleanup = async () => {
     const time = now();

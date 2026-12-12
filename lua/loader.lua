@@ -81,30 +81,9 @@ local function buildZeninUi(WarakuBundledIcons)
 -- ZENIN_UI_BODY
 end
 
-local appearance = {
--- WARAKU_UI_APPEARANCE
-}
-
-local function applyAppearance(options)
-    local result = table.clone(type(options) == "table" and options or {})
-    for name, value in pairs(appearance) do result[name] = value end
-    return result
-end
-
 local zenin
 local function getZeninUi()
-    if not zenin then
-        zenin = buildZeninUi(buildLucideIcons())
-        if next(appearance) then
-            local createWindow = zenin.CreateWindow
-            local function createStyledWindow(first, second)
-                local options = first
-                if first == zenin then options = second end
-                return createWindow(applyAppearance(options))
-            end
-            zenin.CreateWindow, zenin.Window, zenin.new = createStyledWindow, createStyledWindow, createStyledWindow
-        end
-    end
+    if not zenin then zenin = buildZeninUi(buildLucideIcons()) end
     return zenin
 end
 
@@ -234,5 +213,5 @@ local accepted, info = ui.KeySystem({
         local expires = data and tonumber(data.expiresAt)
         return true, expires and math.floor(expires / 1000)
     end,
-}, applyAppearance({ GuiName = "WarakuHub", Theme = "Dark", Accent = Color3.fromRGB(255, 255, 255) }))
+}, { GuiName = "WarakuHub", Theme = "Dark", Accent = Color3.fromRGB(255, 255, 255) })
 if accepted and info then launchHub(info.Key, info.Expires and info.Expires * 1000) end

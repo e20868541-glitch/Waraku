@@ -1,7 +1,6 @@
 'use strict';
 
 const express = require('express');
-const { validateAppearance } = require('../lib/ui-appearance');
 const { hmac, randomToken, parseCookies, cookieHeader, safeEqual, isValidHwid } = require('../lib/security');
 const { wrap } = require('../lib/wrap');
 const { ASSET_PATH, validGameId, assetUpload, sendAsset } = require('../lib/assets');
@@ -10,7 +9,7 @@ const ADMIN_COOKIE = 'wk_admin';
 const ADMIN_TTL_SEC = 12 * 3600;
 const LOGIN_WINDOW_MS = 15 * 60_000;
 
-function adminRouter({ db, cfg, keys, content, now = () => Date.now() }) {
+function adminRouter({ readUI, db, cfg, keys, content, now = () => Date.now() }) {
   const r = express.Router();
   const json = express.json({ limit: '8kb' });
   const scriptJson = express.json({ limit: '4mb' });
@@ -76,6 +75,13 @@ function adminRouter({ db, cfg, keys, content, now = () => Date.now() }) {
     requireJson(req, res, next);
   }));
 
+  r.get('/library/zenin-ui.lua', wrap(async (req, res) => {
+    const { ZeninUi } = await readUI();
+    res.type('text/plain');
+    res.set('Content-Disposition', 'attachment; filename="ZeninUi.lua"');
+    res.send(ZeninUi);
+  }));
+
   r.get('/stats', wrap(async (req, res) => res.json({ ok: true, ...(await keys.stats()) })));
 
   r.get('/config', (req, res) => {
@@ -102,17 +108,6 @@ function adminRouter({ db, cfg, keys, content, now = () => Date.now() }) {
   r.put('/settings', json, wrap(async (req, res) => {
     await content.saveSettings(req.body || {});
     res.json({ ok: true });
-  }));
-
-  r.get('/ui-appearance', wrap(async (req, res) => {
-    res.json({ ok: true, appearance: (await content.settings()).uiAppearance });
-  }));
-
-  r.put('/ui-appearance', json, wrap(async (req, res) => {
-    const appearance = validateAppearance(req.body);
-    if (!appearance) return res.status(400).json({ ok: false, error: 'invalid_ui_appearance' });
-    await content.saveAppearance(appearance);
-    res.json({ ok: true, appearance });
   }));
 
   const assetJson = express.json({ limit: '1400kb' });

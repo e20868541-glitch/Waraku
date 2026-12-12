@@ -1,7 +1,6 @@
 'use strict';
 
 const crypto = require('node:crypto');
-const { KEY, readAppearance } = require('./ui-appearance');
 
 const STATUSES = ['working', 'updating', 'hidden'];
 const SETTINGS_TTL_MS = 15_000;
@@ -60,7 +59,6 @@ function createContent(db, cfg, now = () => Date.now()) {
   async function settings() {
     const s = await rawSettings();
     return {
-      uiAppearance: readAppearance(s),
       discordUrl: /^https:\/\//.test(s.discord_url) ? s.discord_url : '',
       announcement: String(s.announcement || '').slice(0, 300),
       executors: parseExecutors(s.executors),
@@ -104,10 +102,6 @@ function createContent(db, cfg, now = () => Date.now()) {
   });
 
   return {
-    async saveAppearance(appearance) {
-      await db.q('setting_set', [KEY, JSON.stringify(appearance), now()]);
-      cache = null;
-    },
     SETTING_KEYS,
     settings,
     rawSettings,

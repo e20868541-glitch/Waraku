@@ -498,26 +498,16 @@ test('private responses are isolated and excluded from shared caches', async () 
   } finally { t.close(); }
 });
 
-test('admin can publish and reset validated UI appearance', async (ctx) => {
+test('only an admin can read the exact active ZeninUi source', async (ctx) => {
   const t = await boot();
   ctx.after(t.close);
-  const path = '/api/admin/ui-appearance';
-  const empty = { theme: '', accent: '', logo: '' };
+  const path = '/api/admin/library/zenin-ui.lua';
   assert.equal((await t.req(path)).status, 401);
-  assert.equal((await t.req(path, { method: 'PUT', body: empty })).status, 401);
   await adminLogin(t);
-  assert.deepEqual((await t.req(path)).data.appearance, empty);
-  const appearance = { theme: 'Dark', accent: '#D3373B', logo: '12345678' };
-  const publish = (body) => t.req(path, { method: 'PUT', body });
-  assert.equal((await publish({ logo: '123" }' })).status, 400);
-  assert.equal((await publish({ theme: 'Unknown' })).status, 400);
-  assert.equal((await publish({ code: 'return true' })).status, 400);
-  assert.equal((await publish(appearance)).status, 200);
-  assert.deepEqual((await t.req(path)).data.appearance, appearance);
-  const loader = await t.req('/loader.lua', { raw: true });
-  assert.match(await loader.text(), /Theme = "Dark", Accent = Color3.fromRGB\(211, 55, 59\), Logo = "rbxassetid:\/\/12345678"/);
-  assert.equal((await publish(empty)).status, 200);
-  assert.deepEqual((await t.req(path)).data.appearance, empty);
-  const reset = await t.req('/loader.lua', { raw: true });
-  assert.doesNotMatch(await reset.text(), /rbxassetid:\/\/12345678/);
+  const response = await t.req(path, { raw: true });
+  assert.equal(response.status, 200);
+  assert.match(response.headers.get('content-type'), /^text\/plain\b/);
+  assert.match(response.headers.get('cache-control'), /no-store/);
+  assert.equal(response.headers.get('content-disposition'), 'attachment; filename="ZeninUi.lua"');
+  assert.equal(await response.text(), '-- test UI');
 });
