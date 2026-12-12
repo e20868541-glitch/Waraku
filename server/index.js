@@ -59,6 +59,17 @@ function createApp({ readUI, cfg = loadConfig(), db, fetchImpl = fetch, now = ()
     next();
   });
 
+  // Only the approved public brand image. Never accept a client-supplied asset path.
+  app.get('/waraku-logo.png', wrap(async (_req, res) => {
+    const [logo] = await db.q('asset_admin_read', [10, 'waraku-logo.png']);
+    if (logo?.mime !== 'image/png') return res.sendStatus(404);
+    const bytes = Buffer.from(logo.data, 'base64');
+    if (crypto.createHash('sha256').update(bytes).digest('hex') !==
+        'c27ce55e5a82b94910ffdbdd6ea20b682c884eae4c90205e79bd4651e55b4a0c') return res.sendStatus(404);
+    res.set('Cache-Control', 'public, max-age=3600, s-maxage=86400');
+    res.type('image/png').send(bytes);
+  }));
+
   app.use(keyflowRouter({ db, cfg, keys, content, fetchImpl, now }));
   app.use(apiRouter({ readUI, db, cfg, keys, content, rootDir: ROOT, now }));
   app.use('/api/admin', adminRouter({ db, cfg, keys, content, now }));
