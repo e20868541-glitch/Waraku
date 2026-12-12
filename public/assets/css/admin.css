@@ -121,3 +121,7 @@ input:focus, select:focus, textarea:focus { outline: none; border-color: var(--p
 .cfg { display: grid; grid-template-columns: max-content 1fr; gap: .5rem 2rem; margin: 0; font-size: .92rem; }
 .cfg dt { color: var(--mute); }
 .cfg dd { margin: 0; }
+
+.adm-body h1 { font-weight: 500; letter-spacing: -.035em; }
+.adm-body :is(input, select, textarea) { border-radius: 8px; }
+.adm-body :is(input, select, textarea):focus-visible { outline: 2px solid var(--soft); outline-offset: 2px; }

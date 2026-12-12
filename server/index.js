@@ -16,7 +16,7 @@ const { adminRouter, purgeAdminState } = require('./routes/admin');
 const ROOT = path.join(__dirname, '..');
 const PUBLIC = path.join(ROOT, 'public');
 
-function createApp({ cfg = loadConfig(), db, fetchImpl = fetch, now = () => Date.now() } = {}) {
+function createApp({ readUI, cfg = loadConfig(), db, fetchImpl = fetch, now = () => Date.now() } = {}) {
   db = db || openDb(cfg);
   const keys = createKeyStore(db, cfg, now);
   const content = createContent(db, cfg, now);
@@ -38,6 +38,7 @@ function createApp({ cfg = loadConfig(), db, fetchImpl = fetch, now = () => Date
       'font-src https://fonts.gstatic.com',
       "img-src 'self' data:",
       "connect-src 'self'",
+      "object-src 'none'",
       "base-uri 'none'",
       "form-action 'self'",
       "frame-ancestors 'none'",
@@ -45,11 +46,15 @@ function createApp({ cfg = loadConfig(), db, fetchImpl = fetch, now = () => Date
     res.setHeader('X-Content-Type-Options', 'nosniff');
     res.setHeader('Referrer-Policy', 'strict-origin-when-cross-origin');
     res.setHeader('X-Frame-Options', 'DENY');
+    res.setHeader('Permissions-Policy', 'camera=(), microphone=(), geolocation=(), payment=()');
+    if (/^\/(api|admin|getkey|loader\.lua)(?:[/.]|$)/i.test(req.path)) {
+      res.setHeader('Cache-Control', 'private, no-store');
+    }
     next();
   });
 
   app.use(keyflowRouter({ db, cfg, keys, content, fetchImpl, now }));
-  app.use(apiRouter({ db, cfg, keys, content, rootDir: ROOT, now }));
+  app.use(apiRouter({ readUI, db, cfg, keys, content, rootDir: ROOT, now }));
   app.use('/api/admin', adminRouter({ db, cfg, keys, content, now }));
 
   const cleanup = async () => {

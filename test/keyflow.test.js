@@ -17,7 +17,8 @@ async function boot(envOverrides = {}, { turnstileOk = true, lvBody = 'TRUE', lv
     if (String(url).includes('anti_bypassing')) return { ok: lvHttpOk, text: async () => lvBody };
     throw new Error('unexpected fetch ' + url);
   };
-  const app = createApp({ cfg, db: sqliteAdapter(':memory:'), fetchImpl: fakeFetch, now: () => clock });
+  const readUI = async () => ({ ZeninUi: '-- test UI', LucideIcons: '-- test icons' });
+  const app = createApp({ cfg, readUI, db: sqliteAdapter(':memory:'), fetchImpl: fakeFetch, now: () => clock });
   const server = await new Promise((r) => { const s = app.listen(0, () => r(s)); });
   const base = `http://127.0.0.1:${server.address().port}`;
   let cookie = '';
@@ -299,8 +300,18 @@ test('supabase adapter calls the waraku_q RPC with the server secret', async () 
 
 test('every SQLite statement exists in the Supabase gateway', () => {
   const fs = require('node:fs');
-  const sql = fs.readFileSync('supabase/migrations/' + fs.readdirSync('supabase/migrations').sort().pop(), 'utf8');
-  for (const name of [...Object.keys(SQLITE_STATEMENTS), 'flow_complete_checkpoint']) assert.ok(sql.includes(`when '${name}'`), `missing ${name} in gateway`);
+  const files = fs.readdirSync('supabase/migrations').sort().reverse()
+    .map(file => fs.readFileSync('supabase/migrations/' + file, 'utf8'));
+  const gateway = name => files.find(sql => sql.includes('function public.' + name + '('));
+  for (const name of [...Object.keys(SQLITE_STATEMENTS), 'flow_complete_checkpoint']) {
+    if (name === 'runtime_access') {
+      assert.match(gateway('waraku_runtime_q'), /p_name is distinct from 'runtime_access'/);
+      continue;
+    }
+    const sql = gateway(name.startsWith('asset_') ? 'waraku_asset_q' : 'waraku_q');
+    assert.ok(sql.includes(`when '${name}'`), `missing ${name} in gateway`);
+  }
+  assert.match(fs.readFileSync('supabase/ui-files.sql', 'utf8'), /when 'asset_ui_files' then/);
 });
 
 // ── scripts, content, settings ─────────────────────────────────────────

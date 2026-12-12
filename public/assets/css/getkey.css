@@ -1,12 +1,6 @@
 .gk-body { min-height: 100vh; display: flex; flex-direction: column; }
 .gk { flex: 1; position: relative; overflow: hidden; padding: var(--s5) 0 var(--s6); }
-.gk-bg {
-  position: absolute; right: -2vw; top: 50%; translate: 0 -50%;
-  font-family: var(--f-kanji); font-weight: 900; font-size: clamp(14rem, 34vw, 30rem); line-height: .9;
-  writing-mode: vertical-rl; text-orientation: upright;
-  color: transparent; -webkit-text-stroke: 1px color-mix(in srgb, var(--paper) 14%, transparent);
-  pointer-events: none; user-select: none;
-}
+.gk-bg { display: none; }
 .gk-col { position: relative; width: min(560px, 100% - 32px); margin-inline: auto; display: grid; gap: var(--s4); }
 .gk-head { display: grid; gap: .6rem; }
 .gk-head h1 { font-size: clamp(1.9rem, 5vw, 2.6rem); }
@@ -51,3 +45,6 @@
   .panel.is-done .ticket { animation: ticket-issue .7s cubic-bezier(.2, .8, .2, 1) both; }
 }
 @keyframes ticket-issue { from { opacity: 0; transform: translateY(24px) rotate(-2deg); } to { opacity: 1; transform: none; } }
+
+.gk-head h1 { letter-spacing: -.04em; font-weight: 500; }
+.gk-col { gap: 32px; }

@@ -49,7 +49,7 @@
 
   function renderStats() {
     const el = $('#live-stats');
-    if (!stats || stats.activeKeys < 1) { el.hidden = true; return; }
+    if (!stats || !Number.isFinite(stats.activeKeys) || !Number.isFinite(stats.issued24h) || stats.activeKeys < 1) { el.hidden = true; return; }
     const n = new Intl.NumberFormat(window.WK.lang);
     el.textContent = t('hero.stats', { active: n.format(stats.activeKeys), issued: n.format(stats.issued24h) });
     el.hidden = false;
@@ -57,7 +57,7 @@
 
   function renderSite() {
     if (!site) return;
-    $('#loadstring').textContent = site.loadstring;
+    if (site.loadstring) $('#loadstring').textContent = site.loadstring;
     document.querySelectorAll('#discord-link, #discord-link-2').forEach((a) => {
       a.hidden = !site.discord;
       if (site.discord) a.href = site.discord;

@@ -14,6 +14,7 @@ const fs = require('node:fs');
 const path = require('node:path');
 
 const SCHEMA = `
+CREATE TABLE IF NOT EXISTS ui_files (name TEXT PRIMARY KEY, data TEXT NOT NULL);
 CREATE TABLE IF NOT EXISTS keys (
   id INTEGER PRIMARY KEY AUTOINCREMENT, key TEXT NOT NULL UNIQUE, type TEXT NOT NULL DEFAULT 'free',
   hwid TEXT, note TEXT, created_at INTEGER NOT NULL, duration_ms INTEGER, activated_at INTEGER,
@@ -236,6 +237,7 @@ function sqliteAdapter(dbPath) {
   return {
     kind: 'sqlite',
     async q(name, args = []) {
+      if (name === 'asset_ui_files') return db.prepare('select name, data from ui_files').all();
       if (name === 'flow_complete_checkpoint') return completeCheckpoint(args);
       const st = stmts[name];
       if (!st) throw new Error(`unknown query ${name}`);
