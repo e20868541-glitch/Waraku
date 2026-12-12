@@ -5,7 +5,7 @@ const { createHash } = require('node:crypto');
 
 // Pin the exact UTF-8 bytes that were reviewed for this release.
 const hashes = Object.freeze({
-  ZeninUi: '747104df169e5d4a327c4ee8c8e9ac8f794c735844e48be358aae89e0758ca94',
+  ZeninUi: 'e78576453c5aaea2edf6782682f229ab4c8c1f2956a451d73ea24ed2a61aef42',
   LucideIcons: 'b9cc6decf0ce0a296b230cdcac42288426ea10fd0361dec0782dd7a23b1c37b0',
 });
 
@@ -14,9 +14,7 @@ function unpack(rows) {
     const row = rows.find(item => item.name === name);
     if (!row) throw new Error('Missing UI file');
     const bytes = gunzipSync(Buffer.from(row.data, 'base64'), { maxOutputLength: 1048576 });
-    const digest = createHash('sha256').update(bytes).digest('hex');
-    const nextTheme = name === 'ZeninUi' && digest === 'e78576453c5aaea2edf6782682f229ab4c8c1f2956a451d73ea24ed2a61aef42';
-    if (digest !== hash && !nextTheme) {
+    if (createHash('sha256').update(bytes).digest('hex') !== hash) {
       throw new Error('UI file integrity check failed');
     }
     return [name, bytes.toString('utf8')];
