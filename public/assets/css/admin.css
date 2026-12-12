@@ -69,14 +69,6 @@ input:focus, select:focus, textarea:focus { outline: none; border-color: var(--p
 .tile span { color: var(--mute); font-size: .9rem; }
 @media (max-width: 700px) { .tiles { grid-template-columns: repeat(2, 1fr); } }
 
-.chart { display: flex; align-items: end; gap: 3px; height: 150px; border-bottom: 1px solid var(--line); }
-.chart i { flex: 1; background: var(--paper); border-radius: 2px 2px 0 0; min-height: 2px; opacity: .85; }
-.chart-axis { display: flex; justify-content: space-between; color: var(--mute); font-size: .78rem; }
-.funnel { list-style: none; margin: 0; padding: 0; display: grid; gap: .8rem; }
-.funnel li { display: grid; grid-template-columns: minmax(0, 9.5rem) minmax(16px,1fr) auto; gap: .8rem; align-items: center; font-size: .92rem; }
-.funnel .track { height: 10px; background: var(--ink-3); border-radius: 5px; overflow: hidden; }
-.funnel .track i { display: block; height: 100%; background: var(--paper); }
-.funnel b { text-align: right; font-weight: 600; font-variant-numeric: tabular-nums; }
 
 .copyline { display: flex; gap: .6rem; align-items: center; min-width: 0; }
 .copyline code { flex: 1; min-width: 0; font-family: var(--f-code); font-size: .82rem; background: var(--ink); border: 1px solid var(--line); border-radius: var(--r-sm); padding: .6rem .8rem; overflow-x: auto; white-space: nowrap; }
@@ -132,7 +124,6 @@ input:focus, select:focus, textarea:focus { outline: none; border-color: var(--p
 .side { overflow: auto; }
 .side-nav a, .tile span { font-size: 14px; }
 .tile { padding-block: 16px; border-block: 1px solid var(--line); gap: 8px; }
-.chart i, .funnel .track i { background: #79797f; }
 .card, .stack, .pane > section { grid-template-columns: minmax(0,1fr); }
 .card h2 { font-weight: 500; }
 .script-head, .pager { flex-wrap: wrap; }
@@ -148,7 +139,6 @@ input, textarea, select, .grid-2 > *, .row-2 > *, .row-3 > * { min-width: 0; }
   .copyline { flex-direction: column; align-items: stretch; }
   .copyline code { white-space: normal; overflow-wrap: anywhere; }
   .filters > * { max-width: 100%; }
-  .funnel li { font-size: 13px; gap: 8px; }
   .script-head .file-btn { margin-left: 0; }
 }
 
@@ -163,3 +153,29 @@ input, textarea, select, .grid-2 > *, .row-2 > *, .row-3 > * { min-width: 0; }
   .tbl:has(.empty-row) thead { display: none; }
   .tbl .empty-row { overflow-wrap: anywhere; }
 }
+
+.overview-charts { grid-template-columns: minmax(0, 1.65fr) minmax(0, 1fr); align-items: stretch; }
+.overview-charts h2 { font-size: 15px; }
+.chart-readout { min-height: 24px; color: var(--soft); font-size: 13px; margin-bottom: 12px; }
+.chart-layout { display: grid; grid-template-columns: auto minmax(0,1fr); column-gap: 12px; row-gap: 12px; }
+.chart-y, .chart-x { color: var(--mute); font-size: 12px; line-height: 1; }
+.chart-y { display: flex; flex-direction: column; justify-content: space-between; text-align: right; margin-block: -6px; }
+.chart-x { display: flex; justify-content: space-between; grid-column: 2; }
+.chart-plot { height: 168px; position: relative; }
+.chart-plot svg, .chart-hours { position: absolute; inset: 0; width: 100%; height: 100%; }
+.chart-plot svg { overflow: visible; }
+.chart-plot line { stroke: #303034; vector-effect: non-scaling-stroke; }
+.chart-plot polyline { fill: none; stroke: #e196a1; stroke-width: 2; stroke-linejoin: round; vector-effect: non-scaling-stroke; }
+.chart-hours { display: grid; grid-template-columns: repeat(var(--hours), minmax(0,1fr)); }
+.chart-hour { position: relative; background: none; border: 0; padding: 0; color: #e196a1; }
+.chart-hour:focus-visible { z-index: 1; outline-offset: -2px; }
+.chart-hour:is(:hover, :focus)::before, .chart-hour:is(:hover, :focus)::after { content: ''; position: absolute; left: 50%; pointer-events: none; }
+.chart-hour:is(:hover, :focus)::before { top: 0; bottom: 0; border-left: 1px dashed #7e6870; }
+.chart-hour:is(:hover, :focus)::after { top: var(--y); width: 9px; height: 9px; background: currentColor; border-radius: 50%; transform: translate(-50%,-50%); }
+.funnel { list-style: none; margin: 0; padding: 0; display: grid; gap: 16px; }
+.funnel li { display: grid; gap: 6px; }
+.funnel-value { display: flex; align-items: baseline; justify-content: space-between; gap: 12px; font-size: 13px; color: var(--soft); }
+.funnel-value b { color: var(--paper); font-size: 16px; font-weight: 500; }
+.funnel .track { height: 6px; background: var(--ink-3); border-radius: 6px; overflow: hidden; }
+.funnel .track i { display: block; height: 100%; border-radius: inherit; background: #b87984; }
+@media (max-width: 900px) { .overview-charts { grid-template-columns: minmax(0,1fr); } }

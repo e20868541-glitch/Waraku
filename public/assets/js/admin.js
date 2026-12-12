@@ -69,6 +69,57 @@
   }
 
   // ── overview ─────────────────────────────────────────────────────────
+  function renderHourlyChart(hourly) {
+    const chart = $('#chart');
+    if (!hourly.length) {
+      chart.textContent = 'Нет данных за последние 24 часа';
+      return;
+    }
+
+    const peak = Math.max(...hourly.map(({ n }) => n));
+    const magnitude = 10 ** Math.floor(Math.log10(Math.max(1, peak / 4)));
+    const step = Math.max(1, [1, 2, 5, 10].find(value => value * magnitude * 4 >= peak) * magnitude);
+    const top = step * 4;
+    const time = new Intl.DateTimeFormat('ru', { hour: '2-digit', minute: '2-digit' });
+    const dateTime = new Intl.DateTimeFormat('ru', { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' });
+    const points = hourly.map(({ n }, i) => [
+      (i + 0.5) * 100 / hourly.length,
+      100 - n * 100 / top,
+    ]);
+    const line = points.map(point => point.join(',')).join(' ');
+    const labels = [0, Math.round((hourly.length - 1) / 2), hourly.length - 1];
+    const axis = Array.from({ length: 5 }, (_, i) => nf.format(top - step * i));
+    chart.innerHTML = `
+      <div class="chart-readout" aria-hidden="true">${peak === 0 ? 'За период ключи не выдавались' : 'Максимум за час — ' + nf.format(peak)}</div>
+      <div class="chart-layout">
+        <div class="chart-y" aria-hidden="true">${axis.map(label => `<span>${label}</span>`).join('')}</div>
+        <div class="chart-plot">
+          <svg viewBox="0 0 100 100" preserveAspectRatio="none" aria-hidden="true">
+            <defs><linearGradient id="chart-fill" x2="0%" y2="100%"><stop stop-color="#843e48" stop-opacity=".85"/><stop offset="100%" stop-color="#843e48" stop-opacity="0"/></linearGradient></defs>
+            ${axis.map((_, i) => `<line x2="100" y1="${i * 25}" y2="${i * 25}"/>`).join('')}
+            <polygon points="${points[0][0]},100 ${line} ${points.at(-1)[0]},100" fill="url(#chart-fill)"/>
+            <polyline points="${line}"/>
+          </svg>
+          <div class="chart-hours" style="--hours:${hourly.length}">
+            ${hourly.map(({ t, n }, i) => `<button type="button" class="chart-hour" style="--y:${points[i][1]}%" aria-label="${esc(dateTime.format(new Date(t)) + ' · Выдано ключей: ' + nf.format(n))}"></button>`).join('')}
+          </div>
+        </div>
+        <div class="chart-x" aria-hidden="true">${labels.map(i => `<span>${time.format(new Date(hourly[i].t))}</span>`).join('')}</div>
+      </div>`;
+
+    const readout = chart.querySelector('.chart-readout');
+    const summary = readout.textContent;
+    const show = button => { readout.textContent = button?.getAttribute('aria-label') || summary; };
+    for (const button of chart.querySelectorAll('.chart-hour')) {
+      button.addEventListener('pointerenter', () => show(button));
+      button.addEventListener('focus', () => show(button));
+      button.addEventListener('click', () => show(button));
+    }
+    const focusedHour = () => document.activeElement?.closest('.chart-hour');
+    chart.addEventListener('pointerleave', () => show(focusedHour()));
+    chart.addEventListener('focusout', event => show(event.relatedTarget?.closest('.chart-hour')));
+  }
+
   async function loadOverview() {
     const [s, info] = await Promise.all([api('/stats'), fetch('/api/v1/info').then((r) => r.json()).catch(() => null)]);
     $('#tiles').innerHTML = [
@@ -78,19 +129,21 @@
       [s.games, s.games === 1 ? 'игра' : 'игр в хабе'],
     ].map(([n, l]) => `<div class="tile"><b>${nf.format(n || 0)}</b><span>${l}</span></div>`).join('');
 
-    const max = Math.max(1, ...s.hourly.map((h) => h.n));
-    const hf = new Intl.DateTimeFormat('ru', { hour: '2-digit', minute: '2-digit' });
-    $('#chart').innerHTML = s.hourly.map((h) => `<i style="height:${(h.n / max) * 100}%" title="${hf.format(new Date(h.t))}: ${h.n}"></i>`).join('');
-    $('#chart').setAttribute('aria-label', `Ключей по часам за 24 часа, максимум ${max} в час`);
+    renderHourlyChart(s.hourly);
 
-    const f = s.funnel24h;
-    const top = Math.max(1, f.started);
-    $('#funnel').innerHTML = [
-      ['Начали получать', f.started],
-      ['Прошли капчу', f.captcha],
-      ['Пройдено чекпоинтов', f.checkpoint],
-      ['Получили ключ', f.issued],
-    ].map(([l, n]) => `<li><span>${l}</span><div class="track"><i style="width:${Math.min(100, (n / top) * 100)}%"></i></div><b>${nf.format(n)}</b></li>`).join('');
+    const counts = s.funnel24h;
+    const stages = [
+      ['Начали получение', counts.started],
+      ['Прошли капчу', counts.captcha],
+      ['Пройдено чекпоинтов', counts.checkpoint],
+      ['Получили ключ', counts.issued],
+    ];
+    const top = Math.max(1, ...stages.map(([, count]) => count));
+    $('#funnel').innerHTML = stages.map(([label, count]) => `
+      <li>
+        <div class="funnel-value"><span>${label}</span><b>${nf.format(count)}</b></div>
+        <div class="track" aria-hidden="true"><i style="width:${count / top * 100}%"></i></div>
+      </li>`).join('');
     if (info?.loadstring) $('#loader-line').textContent = info.loadstring;
   }
 

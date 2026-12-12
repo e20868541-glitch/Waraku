@@ -7,9 +7,9 @@
   <meta name="robots" content="noindex">
   <meta name="theme-color" content="#09090a">
   <link rel="icon" href="/waraku-logo.png" type="image/png">
-  <link rel="stylesheet" href="/assets/css/main.css?v=4">
-  <link rel="stylesheet" href="/assets/css/admin.css?v=4">
-  <script src="/assets/js/admin.js?v=4" defer></script>
+  <link rel="stylesheet" href="/assets/css/main.css?v=5">
+  <link rel="stylesheet" href="/assets/css/admin.css?v=5">
+  <script src="/assets/js/admin.js?v=5" defer></script>
 </head>
 <body class="adm-body">
   <!-- login -->
@@ -47,14 +47,13 @@
       <section data-tab="overview">
         <header class="pane-head"><h1>Обзор</h1></header>
         <div class="tiles" id="tiles"></div>
-        <div class="grid-2">
+        <div class="grid-2 overview-charts">
           <div class="card">
-            <h2>Выдано ключей за 24 часа</h2>
-            <div id="chart" class="chart" role="img"></div>
-            <div class="chart-axis"><span>24 ч назад</span><span>сейчас</span></div>
+            <h2>Выдача ключей за 24 часа</h2>
+            <div id="chart" role="group" aria-label="Выдача ключей по часам"></div>
           </div>
           <div class="card">
-            <h2>Воронка за 24 часа</h2>
+            <h2>Этапы получения ключа за 24 часа</h2>
             <ol class="funnel" id="funnel"></ol>
           </div>
         </div>
