@@ -48,6 +48,9 @@ CREATE TABLE IF NOT EXISTS loads (
 CREATE INDEX IF NOT EXISTS idx_loads_created ON loads(created_at);
 CREATE TABLE IF NOT EXISTS admin_sessions (id TEXT PRIMARY KEY, expires_at INTEGER NOT NULL);
 CREATE INDEX IF NOT EXISTS idx_admin_sessions_expires ON admin_sessions(expires_at);
+CREATE TABLE IF NOT EXISTS http_rate_windows (id TEXT PRIMARY KEY, expires_at INTEGER NOT NULL, hits INTEGER NOT NULL);
+CREATE INDEX IF NOT EXISTS idx_http_rate_windows_expires ON http_rate_windows(expires_at);
+
 CREATE TABLE IF NOT EXISTS admin_login_limits (ip_hash TEXT PRIMARY KEY, expires_at INTEGER NOT NULL, attempts INTEGER NOT NULL);
 CREATE INDEX IF NOT EXISTS idx_admin_login_limits_expires ON admin_login_limits(expires_at);
 CREATE TABLE IF NOT EXISTS checkpoint_proofs (id TEXT PRIMARY KEY, created_at INTEGER NOT NULL);
@@ -200,6 +203,26 @@ function sqliteAdapter(dbPath) {
     db.exec('ALTER TABLE loads ADD COLUMN key_id INTEGER');
   }
   const stmts = Object.fromEntries(Object.entries(SQLITE_STATEMENTS).map(([k, sql]) => [k, db.prepare(sql)]));
+  const removeExpiredBudgets = db.prepare('DELETE FROM http_rate_windows WHERE expires_at < ?');
+  const consumeBudget = db.prepare(`INSERT INTO http_rate_windows (id, expires_at, hits) VALUES (?1, ?2, 1)
+    ON CONFLICT(id) DO UPDATE SET
+      hits = CASE WHEN excluded.expires_at > http_rate_windows.expires_at THEN 1 ELSE min(?3 + 2, hits + 1) END,
+      expires_at = max(expires_at, excluded.expires_at)
+    RETURNING id, hits`);
+
+  function consumeBudgets([entries, expiresAt]) {
+    db.exec('BEGIN IMMEDIATE');
+    try {
+      removeExpiredBudgets.run(expiresAt - 60_000);
+      const result = entries.map(({ id, limit }) => consumeBudget.get(id, expiresAt, limit));
+      db.exec('COMMIT');
+      return result;
+    } catch (error) {
+      db.exec('ROLLBACK');
+      throw error;
+    }
+  }
+
   const finishCheckpoint = db.prepare('UPDATE flows SET stage = ?, key = ?, cp_token = ?, cp_started_at = NULL WHERE id = ?');
   const recordProof = db.prepare('INSERT INTO checkpoint_proofs (id, created_at) VALUES (?, ?) ON CONFLICT DO NOTHING RETURNING id');
 
@@ -238,6 +261,7 @@ function sqliteAdapter(dbPath) {
     kind: 'sqlite',
     async q(name, args = []) {
       if (name === 'asset_ui_files') return db.prepare('select name, data from ui_files').all();
+      if (name === 'http_budget') return consumeBudgets(args);
       if (name === 'flow_complete_checkpoint') return completeCheckpoint(args);
       const st = stmts[name];
       if (!st) throw new Error(`unknown query ${name}`);
@@ -255,6 +279,7 @@ function supabaseAdapter({ url, apiKey, secret, fetchImpl = fetch }) {
       let gateway = 'waraku_q';
       if (name.startsWith('asset_')) gateway = 'waraku_asset_q';
       if (name === 'runtime_access') gateway = 'waraku_runtime_q';
+      if (name === 'http_budget') gateway = 'waraku_rate_q';
       const res = await fetchImpl(endpoint + gateway, {
         method: 'POST',
         headers: { apikey: apiKey, authorization: `Bearer ${apiKey}`, 'content-type': 'application/json' },

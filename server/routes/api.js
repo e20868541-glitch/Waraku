@@ -8,6 +8,7 @@ const { rateLimit } = require('../lib/rateLimit');
 const { wrap } = require('../lib/wrap');
 const { ASSET_PATH, sendAsset } = require('../lib/assets');
 const { createLeases } = require('../lib/leases');
+const { createHttpBudget } = require('../lib/http-budget');
 
 const MESSAGES = {
   valid: 'Key is valid',
@@ -27,6 +28,7 @@ function escapeLuaString(value) {
 function apiRouter({ db, readUI = require('../lib/ui-files').uiFiles(db), cfg, keys, content, rootDir, now = () => Date.now() }) {
   const r = express.Router();
   const leases = createLeases(cfg.sessionSecret);
+  const checkBudget = createHttpBudget(db, cfg.sessionSecret, now);
 
   const loadstring = `loadstring(game:HttpGet("${cfg.publicUrl}/loader.lua"))()`;
 
@@ -58,6 +60,7 @@ function apiRouter({ db, readUI = require('../lib/ui-files').uiFiles(db), cfg, k
    * Response is Lua text; the first line tells the loader what happened.
    */
   const script = wrap(async (req, res) => {
+    if (!await checkBudget('script', { ip: req.ipHash }, res)) return;
     const { key, hwid, src } = readKeyHwid(req);
     const placeId = /^\d{1,20}$/.test(String(src.place || '')) ? String(src.place) : '';
     res.setHeader('Cache-Control', 'no-store');
@@ -73,6 +76,7 @@ function apiRouter({ db, readUI = require('../lib/ui-files').uiFiles(db), cfg, k
     if (!key || !isValidHwid(hwid) || !placeId) return deny(400, 'Key, device and place are required');
     const v = await keys.validate(key, hwid);
     if (v.status !== 'valid') return deny(403, MESSAGES[v.status] || 'Key is not valid');
+    if (!await checkBudget('script', { key: v.key.id, device: hwid }, res)) return;
 
     const game = await content.scriptForPlace(placeId);
     if (!game) return deny(404, 'This game is not supported yet');
@@ -123,7 +127,7 @@ function apiRouter({ db, readUI = require('../lib/ui-files').uiFiles(db), cfg, k
   v1.get('/key/validate', postOnly);
   v1.post('/key/validate', validate);
   v1.get('/script', postOnly);
-  v1.post('/script', rateLimit({ windowMs: 60_000, max: 15, name: 'script' }), script);
+  v1.post('/script', script);
 
   async function runtimeAccess(req, slug = null) {
     const { token, hwid } = req.body || {};
@@ -139,8 +143,10 @@ function apiRouter({ db, readUI = require('../lib/ui-files').uiFiles(db), cfg, k
   v1.get('/session', postOnly);
   v1.post('/session', wrap(async (req, res) => {
     res.set('Cache-Control', 'private, no-store');
+    if (!await checkBudget('session', { ip: req.ipHash }, res)) return;
     const runtime = await runtimeAccess(req);
     if (!runtime) return res.status(403).json({ ok: false, error: 'session_unavailable' });
+    if (!await checkBudget('session', { key: runtime.scope.keyId, device: runtime.scope.hwid }, res)) return;
     const refreshed = leases.issue({ ...runtime.scope, keyExpiresAt: runtime.access.expires_at }, now());
     if (!refreshed) return res.status(403).json({ ok: false, error: 'session_unavailable' });
     res.json({ ok: true, ...refreshed });

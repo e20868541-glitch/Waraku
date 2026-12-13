@@ -516,3 +516,48 @@ test('only an admin can read the exact active ZeninUi source', async (ctx) => {
   assert.equal(await icons.text(), '-- test icons');
   assert.equal((await t.req('/api/admin/library/loader.lua', { raw: true })).status, 404);
 });
+
+test('license API enforces shared script and heartbeat budgets and returns Retry-After', async (ctx) => {
+  const t = await boot();
+  ctx.after(t.close);
+  const { key } = await runFlow(t);
+  await adminLogin(t);
+  await t.req('/api/admin/games', { method: 'POST', body: { name: 'Budget fixture', placeIds: '123', script: '-- fixture' } });
+  const start = () => t.req('/api/v1/script', {
+    method: 'POST', body: { key, hwid: HWID, place: '123', protocol: 2 }, raw: true,
+  });
+  let token;
+  for (let i = 0; i < 6; i++) {
+    const response = await start();
+    assert.equal(response.status, 200);
+    token = (await response.text()).match(/^--WARAKU:SESSION ([\w.\-]+) /m)[1];
+  }
+  const limited = await start();
+  assert.equal(limited.status, 429);
+  assert.ok(Number(limited.headers.get('retry-after')) > 0);
+  assert.match(await limited.text(), /^--WARAKU:ERR Too many requests/);
+
+  const renew = () => t.req('/api/v1/session', { method: 'POST', body: { token, hwid: HWID }, raw: true });
+  for (let i = 0; i < 12; i++) {
+    const response = await renew();
+    assert.equal(response.status, 200);
+    token = (await response.json()).token;
+  }
+  const throttled = await renew();
+  assert.equal(throttled.status, 429);
+  assert.ok(Number(throttled.headers.get('retry-after')) > 0);
+  assert.deepEqual(await throttled.json(), { ok: false, error: 'rate_limited' });
+
+  t.advance(60_000);
+  const expired = await renew();
+  assert.equal(expired.status, 403);
+  const restarted = await start();
+  assert.equal(restarted.status, 200);
+  token = (await restarted.text()).match(/^--WARAKU:SESSION ([\w.\-]+) /m)[1];
+  for (let i = 0; i < 12; i++) {
+    t.advance(10_000);
+    const response = await renew();
+    assert.equal(response.status, 200);
+    token = (await response.json()).token;
+  }
+});

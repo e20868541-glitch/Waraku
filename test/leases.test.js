@@ -2,6 +2,7 @@
 
 const { test } = require('node:test');
 const assert = require('node:assert/strict');
+const { hmac, sign } = require('../server/lib/security');
 const { createLeases } = require('../server/lib/leases');
 const { sqliteAdapter } = require('../server/db');
 
@@ -11,6 +12,16 @@ test('server leases enforce signature, device, destination and expiry', () => {
   const time = 10_000;
   const { token, ttl } = leases.issue({ ...scope, keyExpiresAt: time + 24_000 }, time);
   assert.equal(ttl, 24_000);
+  assert.match(token, /^v2\.[\w-]+$/);
+  assert.notEqual(leases.issue({ ...scope, keyExpiresAt: time + 24_000 }, time).token, token);
+  const signingKey = hmac('server-secret', 'waraku:runtime-lease:v1');
+  const v1Claims = [7, 10, 3, '142823291', hmac(signingKey, 'device-A'), time + ttl];
+  const previous = sign(signingKey, Buffer.from(JSON.stringify(v1Claims)).toString('base64url'));
+  assert.deepEqual(leases.verify(previous, 'device-A', time), scope);
+  assert.equal(leases.verify(previous, 'device-A', time + ttl), null);
+  const tamperedCiphertext = Buffer.from(token.slice(3), 'base64url');
+  tamperedCiphertext[tamperedCiphertext.length - 1] ^= 1;
+  assert.equal(leases.verify('v2.' + tamperedCiphertext.toString('base64url'), 'device-A', time), null);
   assert.deepEqual(leases.verify(token, 'device-A', time), scope);
   assert.equal(leases.verify(token, 'device-B', time), null);
   const tampered = (token[0] === 'A' ? 'B' : 'A') + token.slice(1);
